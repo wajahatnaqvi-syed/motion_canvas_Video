@@ -1,0 +1,24 @@
+{
+  "name": "my-animation",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "render": "node server.render.js",
+    "backend": "cd backend && .venv/bin/uvicorn main:app --host 0.0.0.0 --port 8000 --reload",
+    "frontend": "cd frontend && npx next dev -p 3000"
+  },
+  "dependencies": {
+    "@motion-canvas/2d": "^3.17.2",
+    "@motion-canvas/core": "^3.17.2",
+    "@motion-canvas/ffmpeg": "^3.17.2",
+    "dup": "^1.0.0",
+    "express": "^4.22.1",
+    "puppeteer": "^24.37.5"
+  },
+  "devDependencies": {
+    "@motion-canvas/ui": "^3.17.2",
+    "@motion-canvas/vite-plugin": "^3.17.2",
+    "typescript": "^5.2.2",
+    "vite": "^4.0.0"
+  }
+}

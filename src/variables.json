@@ -1,0 +1,11 @@
+{
+  "circleColor": "#D4AF37",
+  "bgColor": "#08090d",
+  "topic": "What is Machine Learning?",
+  "backgroundImage": "/background.png",
+  "backgroundImages": "[\"/slide_bg_0.png\"]",
+  "slideAudioFiles": "[\"/output/audio/slide_0.flac\"]",
+  "slideDurations": "[10.4]",
+  "textSlides": "[\"Machine learning uses algorithms to learn from data without explicit programming. It enables systems to improve and make predictions or decisions.\"]",
+  "bgAnim": "18"
+}

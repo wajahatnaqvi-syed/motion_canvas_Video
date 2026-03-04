@@ -1,0 +1,4 @@
+{
+  "/page": "app/page.js",
+  "/render/[jobId]/page": "app/render/[jobId]/page.js"
+}
