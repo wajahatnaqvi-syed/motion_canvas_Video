@@ -182,9 +182,12 @@ async def _create_timed_audio(
     cumulative_ms = 0
 
     for i in range(len(slide_audio_files)):
-        # Each slide's timeline: bgCrossfade(0.6s) + transition(0.72s) + reveal → text appears
-        # Audio should start when text becomes visible (after crossfade + transition + text delay)
-        audio_start = PRE_SLIDE_MS + cumulative_ms + BG_CROSS_MS + TRANSITION_MS + TEXT_DELAY_MS
+        if i == 0:
+            # First audio is the topic — plays right at the start of the video
+            audio_start = 200  # 0.2s into the video (tiny delay for smooth start)
+        else:
+            # Slide audio — starts when text begins appearing (at TEXT_DELAY_MS into reveal)
+            audio_start = PRE_SLIDE_MS + cumulative_ms + BG_CROSS_MS + TRANSITION_MS + TEXT_DELAY_MS
         dur = real_dur_ms[i]
         hold_ms = round(slide_durations[i] * 1000) if i < len(slide_durations) else 5000
 
@@ -203,7 +206,9 @@ async def _create_timed_audio(
             "holdMs": effective_hold_ms,
         })
         # Per-slide total blocking: bgCrossfade + transition + reveal + hold
-        cumulative_ms += BG_CROSS_MS + TRANSITION_MS + REVEAL_MS + effective_hold_ms
+        # Only accumulate for actual content slides (not the topic at i==0)
+        if i > 0:
+            cumulative_ms += BG_CROSS_MS + TRANSITION_MS + REVEAL_MS + effective_hold_ms
 
     # Calculate total video duration (approximate — render determines exact)
     total_video_ms = PRE_SLIDE_MS + cumulative_ms + round(OUTRO_BLOCKING_TIME * 1000)
@@ -438,20 +443,34 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
         # generated images is to put the instruction at the BEGINNING of the
         # positive prompt where the model pays the most attention.
         anti_text_prefix = (
-            "Text-free photograph with absolutely no text, no words, no letters, "
-            "no numbers, no writing, no signs, no labels, no watermarks, no logos. "
-            "Pure visual scene only. "
+            "((no text)), ((no words)), ((no letters)), ((no writing)), ((no typography)), "
+            "((no numbers)), ((no signs)), ((no labels)), ((no watermarks)), ((no logos)), "
+            "((no captions)), ((no titles)), ((no subtitles)), ((no headings)), "
+            "Pure visual photograph with zero text of any kind. "
         )
         anti_text_suffix = (
-            ". The image must not contain any text, writing, or typography of any kind."
+            ". CRITICAL: The image must contain absolutely NO text, NO words, NO letters, "
+            "NO numbers, NO writing, NO typography, NO signs, NO labels anywhere in the image. "
+            "Only visual elements, no readable content."
         )
 
         def _clean_prompt(p: str) -> str:
-            """Remove blur keywords and normalize."""
+            """Remove blur keywords, quoted text that AI might render, and normalize."""
+            import re as _re
             for w in ['bokeh', 'shallow depth of field', 'blurred', 'blurry',
                       'out of focus', 'bokeh background', 'abstract soft']:
                 p = p.replace(w, 'sharp detail')
-            return p
+            # Remove quoted strings — AI models often render quoted text as visible text
+            p = _re.sub(r'"[^"]+"', '', p)
+            p = _re.sub(r"'[^']+'", '', p)
+            # Remove the topic name itself to prevent it from appearing as text
+            if request.topic:
+                p = p.replace(request.topic, 'the topic concept')
+                # Also remove individual significant words from topic (3+ chars)
+                for word in request.topic.split():
+                    if len(word) >= 4 and word.lower() not in ('what', 'does', 'with', 'from', 'that', 'this', 'have', 'been', 'about'):
+                        p = _re.sub(r'\b' + _re.escape(word) + r'\b', '', p, flags=_re.IGNORECASE)
+            return _re.sub(r'\s+', ' ', p).strip()
 
         def _build_image_prompt(description: str) -> str:
             """Wrap a scene description with anti-text prefix + suffix."""
@@ -462,17 +481,19 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
             if i < len(image_prompts) and image_prompts[i]:
                 slide_prompts.append(_build_image_prompt(image_prompts[i]))
             else:
+                # Describe a visual scene — avoid quoting slide text directly
                 slide_prompts.append(_build_image_prompt(
-                    f'Cinematic professional background scene directly representing the concept of: {slide_text[:100]}. '
-                    f'Sharp focus, clear details, vivid colors, photorealistic, 8k quality, well-lit scene'
+                    f'Cinematic professional background scene for a technology presentation. '
+                    f'Sharp focus, clear details, vivid colors, photorealistic, 8k quality, well-lit scene, '
+                    f'no readable content anywhere in the image'
                 ))
 
-        # Build intro prompt
+        # Build intro prompt — describe the VISUAL SCENE, never mention topic words
         intro_prompt = _build_image_prompt(
             image_prompt or (
-                f'Cinematic professional background scene directly related to '
-                f'"{request.topic}". Modern environment, sharp focus, clear details, '
-                f"vivid colors, photorealistic, 8k quality, well-lit, detailed scene"
+                'Cinematic professional background scene with modern technology environment. '
+                'Sharp focus, clear details, vivid colors, photorealistic, 8k quality, '
+                'well-lit, detailed scene, no words visible anywhere'
             )
         )
 
@@ -574,7 +595,9 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
             logger.info("[render:%s] Generating TTS narration for %d slides …", job_id, actual_slides)
 
             try:
-                slide_audio_files, slide_durations, master_audio_path = await generate_narration(slides)
+                # Add topic as first "slide" to be spoken at the beginning
+                slides_with_topic = [request.topic] + slides
+                slide_audio_files, slide_durations, master_audio_path = await generate_narration(slides_with_topic)
                 if slide_audio_files:
                     logger.info(
                         "[render:%s] %d audio files generated",
@@ -624,6 +647,16 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
 
         # ── Step 3: Write variables.json ──────────────────────────────────
 
+        # slide_durations has N+1 entries: [topic_dur, slide0_dur, slide1_dur, ...]
+        # textSlides has N entries: [slide0, slide1, ...]
+        # Strip the topic duration (index 0) so indices match textSlides in the animation.
+        content_durations = slide_durations[1:] if len(slide_durations) > len(slides) else slide_durations
+        logger.info(
+            "[render:%s] slide_durations (all=%d, content=%d): %s",
+            job_id, len(slide_durations), len(content_durations),
+            [round(d, 3) for d in content_durations],
+        )
+
         # Motion Canvas variables must ALL be strings (Record<string, string>)
         variables = {
             "circleColor": request.circle_color,
@@ -632,7 +665,7 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
             "backgroundImage": background_image,
             "backgroundImages": json.dumps(slide_backgrounds),
             "slideAudioFiles": json.dumps(slide_audio_files),
-            "slideDurations": json.dumps(slide_durations),
+            "slideDurations": json.dumps(content_durations),
             "textSlides": json.dumps(slides),
             "bgAnim": str(bg_anim),
         }

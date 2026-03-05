@@ -35,12 +35,15 @@ You must return a JSON object with exactly three keys:
    Each background description must be RELEVANT to the slide text.
    For example, if the slide mentions Python code, describe a futuristic computer screen or a snake-themed abstract data network.
    CRITICAL: Every image must contain absolutely NO text, NO words, NO letters, NO writing, NO typography.
+   NEVER include the topic name, title, or any specific words from the slides in the image description.
+   Describe only VISUAL SCENES (environments, objects, lighting) — never mention text content to display.
    IMPORTANT: Images must have SHARP FOCUS, clear details, vivid colors, high resolution. 
    Do NOT use bokeh, soft focus, blur, or shallow depth of field. Every prompt MUST include "sharp focus" and "high definition".
    Each image should be visually DISTINCT from the others.
 
 3. "imagePrompt" — a single general prompt for an intro/outro background image that captures
    the overall topic visually. Same rules: no text, cinematic, 8K quality.
+   NEVER put the topic title or any words in the image prompt — only describe the visual scene.
 
 Return ONLY valid JSON, no extra text.
 

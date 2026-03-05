@@ -76,6 +76,14 @@ export default makeScene2D(function* (view) {
           height={1080}
           opacity={0}
         />
+        {/* Dark overlay to hide any text baked into AI-generated background */}
+        <Rect
+          ref={overlayRef}
+          width={1920}
+          height={1080}
+          fill="rgba(0, 0, 0, 0.45)"
+          opacity={0}
+        />
       </>,
     );
 
@@ -84,7 +92,10 @@ export default makeScene2D(function* (view) {
       bgRef().toPromise(),
       new Promise(resolve => setTimeout(resolve, 8000)),
     ]);
-    yield* bgRef().opacity(1, 1, easeOutCubic);
+    yield* all(
+      bgRef().opacity(1, 1, easeOutCubic),
+      overlayRef().opacity(1, 1, easeOutCubic),
+    );
   }
 
   // ── Helper: corner brackets ─────────────────────────────────────────────
@@ -131,7 +142,7 @@ export default makeScene2D(function* (view) {
   // ═════════════════════════════════════════════════════════════════════════
   // Estimate total content duration: intro(3.6) + slides + outro(5.3) + bgImage(1)
   const totalHold = slideDurations.reduce((a, b) => a + b, 0);
-  const slideOverhead = textSlides.length * (0.72 + 0.55);
+  const slideOverhead = textSlides.length * (0.6 + 0.72 + 0.55);
   const decoLifetime = Math.max(20, 1 + 3.6 + slideOverhead + totalHold + 5.3 + 2);
 
   const decoLayer = createRef<Node>();
@@ -209,12 +220,12 @@ export default makeScene2D(function* (view) {
         endAngle={0}
         opacity={0.1}
       />
-      {/* Title — dynamic from topic */}
+      {/* Title — shows the topic */}
       <Txt
         ref={titleTxt}
         text={topic.toUpperCase()}
         fontFamily="Inter, sans-serif"
-        fontWeight={800}
+        fontWeight={700}
         fontSize={introFontSize}
         letterSpacing={introLetterSpacing}
         fill="#ffffff"
@@ -236,7 +247,7 @@ export default makeScene2D(function* (view) {
       {/* Subtitle */}
       <Txt
         ref={subtitleTxt}
-        text="AI GENERATED PRESENTATION"
+        text=""
         fontFamily="Inter, sans-serif"
         fontWeight={400}
         fontSize={22}
@@ -281,22 +292,28 @@ export default makeScene2D(function* (view) {
   // ═════════════════════════════════════════════════════════════════════════
 
   // Direction presets: [enterX, enterY, exitX, exitY]
-  // Only horizontal movement — small offsets for subtle, polished transitions
+  // Slides travel across the full screen — all 4 directions
   const slideDirections: [number, number, number, number][] = [
-    [ 200,   0, -200,    0],  // enter from RIGHT,  exit to LEFT
-    [-200,   0,  200,    0],  // enter from LEFT,   exit to RIGHT
+    [ 300,    0, -300,     0],  // enter from right,  exit to left
+    [   0,  250,    0,  -250],  // enter from below,  exit upward
+    [-300,    0,  300,     0],  // enter from left,   exit to right
+    [   0, -250,    0,   250],  // enter from above,  exit downward
   ];
 
-  // Subtle rotation per direction to add depth
+  // NO rotation — slides stay perfectly straight
   const slideRotations: [number, number][] = [
-    [ 2, -2],   // enter tilted right, exit tilted left
-    [-2,  2],   // enter tilted left, exit tilted right
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
   ];
 
   // Scale variations for entrance
   const slideScales: [number, number][] = [
-    [0.95, 0.95],  // enter slightly small, exit slightly small
-    [0.95, 0.95],
+    [0.97, 0.97],
+    [0.97, 0.97],
+    [0.97, 0.97],
+    [0.97, 0.97],
   ];
 
   let prevNode: ReturnType<typeof createRef<Node>> | null = null;
@@ -345,16 +362,16 @@ export default makeScene2D(function* (view) {
     }
 
     view.add(
-      <Node ref={slideNode} opacity={0} x={enterX} y={enterY} rotation={enterRot} scale={enterScale}>
+      <Node ref={slideNode} opacity={0} x={enterX} y={enterY} rotation={0} scale={enterScale}>
         <Rect
           ref={slideCard}
-          width={1050}
-          height={250}
+          width={1000}
+          height={200}
           radius={14}
-          fill="rgba(17, 17, 24, 0.50)"
+          fill="rgba(12, 12, 20, 0.72)"
           stroke="rgba(255,255,255,0.08)"
           lineWidth={1}
-          shadowColor="rgba(0,0,0,0.35)"
+          shadowColor="rgba(0,0,0,0.5)"
           shadowBlur={30}
           shadowOffsetY={6}
           clip
@@ -365,48 +382,49 @@ export default makeScene2D(function* (view) {
             text={String(i + 1).padStart(2, '0')}
             fontFamily="Inter, sans-serif"
             fontWeight={800}
-            fontSize={42}
+            fontSize={80}
             fill={() => accent()}
-            opacity={0.08}
-            x={-470}
-            y={-90}
+            opacity={0.04}
+            x={-400}
+            y={0}
           />
-          {/* Topic header — constrained inside card */}
+          {/* Topic header removed — intro already shows topic */}
           <Txt
             ref={slideHeader}
-            text={shortTopic.toUpperCase()}
+            text={""}
             fontFamily="Inter, sans-serif"
-            fontWeight={600}
-            fontSize={12}
-            letterSpacing={3}
+            fontWeight={500}
+            fontSize={11}
+            letterSpacing={4}
             fill={() => accent()}
-            y={-95}
+            y={-72}
             opacity={0}
             textWrap
             textAlign="center"
-            width={850}
+            width={800}
           />
-          {/* Accent bar */}
+          {/* Accent bar under header */}
           <Rect
             ref={slideBar}
-            y={-78}
-            height={2}
+            y={-58}
+            height={1.5}
             width={0}
             fill={() => accent()}
+            opacity={0.6}
           />
-          {/* Slide content text */}
+          {/* Slide content text — centered */}
           <Txt
             ref={slideText}
             text={textSlides[i]}
             fontFamily="Inter, sans-serif"
             fontWeight={400}
-            fontSize={36}
-            lineHeight={52}
-            fill="#e0e0ee"
+            fontSize={28}
+            lineHeight={42}
+            fill="#e8e8f0"
             textWrap
             textAlign="center"
             width={900}
-            y={15}
+            y={10}
             opacity={0}
           />
           {/* Slide counter (e.g., "3 / 10") */}
@@ -416,27 +434,27 @@ export default makeScene2D(function* (view) {
             fontFamily="Inter, sans-serif"
             fontWeight={500}
             fontSize={11}
-            fill="rgba(255,255,255,0.25)"
-            x={470}
-            y={100}
+            fill="rgba(255,255,255,0.20)"
+            x={440}
+            y={82}
             opacity={0}
           />
           {/* Progress bar at bottom of card */}
           <Rect
             ref={progressBar}
-            y={118}
+            y={95}
             x={0}
-            width={1050}
+            width={1000}
             height={2}
-            fill="rgba(255,255,255,0.05)"
+            fill="rgba(255,255,255,0.04)"
           >
             <Rect
               ref={progressFill}
               width={0}
               height={2}
               fill={() => accent()}
-              x={-525}
-              opacity={0.5}
+              x={-500}
+              opacity={0.4}
             />
           </Rect>
         </Rect>
@@ -450,26 +468,24 @@ export default makeScene2D(function* (view) {
     // For the intro slide (s1), just fade up. For content slides, use their exit direction.
     const prevDirIdx = (i - 1) % slideDirections.length;
     const [, , prevExitX, prevExitY] = i === 0
-      ? [0, 0, 0, -60]  // intro exits upward
+      ? [0, 0, 0, -250]  // intro exits upward
       : slideDirections[prevDirIdx];
-    const prevExitRot = i === 0 ? 0 : slideRotations[prevDirIdx][1];
-    const prevExitScale = i === 0 ? 0.94 : slideScales[prevDirIdx][1];
+    const prevExitRot = 0;  // NO rotation ever
+    const prevExitScale = i === 0 ? 0.96 : slideScales[prevDirIdx][1];
 
     // ── Transition: previous slides OUT, current slides IN ──
+    // Slides move up/down/left/right across full screen, no rotation
     yield* all(
-      // Previous slide exits
+      // Previous slide exits in its direction
       fadeOutTarget().opacity(0, 0.55, easeInOutCubic),
       fadeOutTarget().x(prevExitX, 0.55, easeInOutCubic),
-      fadeOutTarget().y(prevExitY, 0.55, easeInOutCubic),
-      fadeOutTarget().rotation(prevExitRot, 0.55, easeInOutCubic),
+      fadeOutTarget().y(prevExitY !== 0 ? prevExitY : -250, 0.55, easeInOutCubic),
       fadeOutTarget().scale(prevExitScale, 0.55, easeInOutCubic),
-      // Current slide enters — card sits in lower third so background image is visible
+      // Current slide enters from its direction — settles at center
       delay(0.12, slideNode().opacity(1, 0.55, easeOutCubic)),
       delay(0.12, slideNode().x(0, 0.6, easeOutCubic)),
-      delay(0.12, slideNode().y(320, 0.6, easeOutCubic)),
-      delay(0.12, slideNode().rotation(0, 0.6, easeOutCubic)),
+      delay(0.12, slideNode().y(0, 0.6, easeOutCubic)),
       delay(0.12, slideNode().scale(1, 0.6, easeOutBack)),
-      // Background image removed — solid background only
     );
 
     // Reveal card content with staggered animations
@@ -480,17 +496,40 @@ export default makeScene2D(function* (view) {
       delay(0.25, slideCounter().opacity(1, 0.3, easeOutCubic)),
     );
 
-    // Hold slide — gentle left/right sway so the card feels alive
+    // Hold slide — card travels across the screen (up/down/left/right)
     const holdDuration = slideDurations[i] ?? 10;
-    // Alternate drift direction per slide: odd slides drift right, even drift left
-    const driftX = i % 2 === 0 ? 60 : -60;
+    // Card is 1000x200. Screen is 1920x1080 (±960, ±540).
+    // Safe travel range: X ±460 (960-500), Y ±340 (540-100)
+    // Define waypoints for the card to travel through during hold
+    const positions: [number, number][] = [
+      [  300, -200],  // top-right area
+      [ -300,  200],  // bottom-left area
+      [ -350, -180],  // top-left area
+      [  350,  220],  // bottom-right area
+      [    0, -250],  // top center
+      [    0,  250],  // bottom center
+    ];
+    // Pick 3 waypoints for this slide based on index
+    const wp1 = positions[i % positions.length];
+    const wp2 = positions[(i + 2) % positions.length];
+    const wp3 = positions[(i + 4) % positions.length];
+    const t1 = holdDuration * 0.33;
+    const t2 = holdDuration * 0.34;
+    const t3 = holdDuration * 0.33;
 
+    // Travel through waypoints — always on screen, no rotation
+    yield progressFill().width(1000, holdDuration, linear);
     yield* all(
-      waitFor(holdDuration),
-      slideCard().x(driftX, holdDuration * 0.5, easeInOutCubic),
-      slideCard().y(8, holdDuration * 0.5, easeInOutCubic),
-      slideCard().scale(1.01, holdDuration, linear),
-      progressFill().width(1050, holdDuration, linear),
+      slideNode().x(wp1[0], t1, easeInOutCubic),
+      slideNode().y(wp1[1], t1, easeInOutCubic),
+    );
+    yield* all(
+      slideNode().x(wp2[0], t2, easeInOutCubic),
+      slideNode().y(wp2[1], t2, easeInOutCubic),
+    );
+    yield* all(
+      slideNode().x(wp3[0], t3, easeInOutCubic),
+      slideNode().y(wp3[1], t3, easeInOutCubic),
     );
 
     prevNode = slideNode;
@@ -557,10 +596,10 @@ export default makeScene2D(function* (view) {
   const lastTarget = prevNode || s1;
   const lastDirIdx = prevNode ? ((textSlides.length - 1) % slideDirections.length) : -1;
   const lastExitX = lastDirIdx >= 0 ? slideDirections[lastDirIdx][2] : 0;
-  const lastExitY = lastDirIdx >= 0 ? slideDirections[lastDirIdx][3] : -60;
+  const lastExitY = lastDirIdx >= 0 ? slideDirections[lastDirIdx][3] : -250;
 
   yield* all(
-    lastTarget().scale(0.92, 0.6, easeInOutCubic),
+    lastTarget().scale(0.96, 0.6, easeInOutCubic),
     lastTarget().opacity(0, 0.6, easeInOutCubic),
     lastTarget().x(lastExitX, 0.6, easeInOutCubic),
     lastTarget().y(lastExitY, 0.6, easeInOutCubic),

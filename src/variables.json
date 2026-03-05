@@ -1,11 +1,11 @@
 {
   "circleColor": "#D4AF37",
   "bgColor": "#08090d",
-  "topic": "How AI is Changing the World",
+  "topic": "How Does the Internet Work?",
   "backgroundImage": "/background.png",
-  "backgroundImages": "[\"/slide_bg_0.png\", \"/slide_bg_1.png\", \"/slide_bg_2.png\", \"/slide_bg_3.png\", \"/slide_bg_4.png\"]",
-  "slideAudioFiles": "[\"/output/audio/slide_0.flac\", \"/output/audio/slide_1.flac\", \"/output/audio/slide_2.flac\", \"/output/audio/slide_3.flac\", \"/output/audio/slide_4.flac\"]",
-  "slideDurations": "[6.04, 7.12, 5.72, 6.0, 6.48]",
-  "textSlides": "[\"Artificial intelligence is rapidly transforming various aspects of our lives and work.\", \"AI drives automation, improving efficiency in industries like manufacturing and logistics.\", \"In healthcare, AI assists with diagnostics, drug discovery, and personalized medicine.\", \"AI algorithms power personalized experiences in entertainment and online shopping.\", \"Self-driving cars and intelligent transportation systems are revolutionizing travel.\"]",
-  "bgAnim": "75"
+  "backgroundImages": "[\"/slide_bg_0.png\", \"/slide_bg_1.png\", \"/slide_bg_2.png\"]",
+  "slideAudioFiles": "[\"/output/audio/slide_0.flac\", \"/output/audio/slide_1.flac\", \"/output/audio/slide_2.flac\", \"/output/audio/slide_3.flac\"]",
+  "slideDurations": "[6.36, 6.16, 6.24]",
+  "textSlides": "[\"The Internet is a global network connecting billions of devices using standardized protocols.\", \"Data travels in packets, routed across networks by devices like routers and servers.\", \"From websites to email, it enables communication and information access worldwide.\"]",
+  "bgAnim": "39.51"
 }
