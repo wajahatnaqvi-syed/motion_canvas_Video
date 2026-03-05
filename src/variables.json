@@ -1,11 +1,11 @@
 {
   "circleColor": "#D4AF37",
   "bgColor": "#08090d",
-  "topic": "The Solar System Explained",
+  "topic": "How AI is Changing the World",
   "backgroundImage": "/background.png",
-  "backgroundImages": "[\"/slide_bg_0.png\", \"/slide_bg_1.png\", \"/slide_bg_2.png\"]",
-  "slideAudioFiles": "[\"/output/audio/slide_0.flac\", \"/output/audio/slide_1.flac\", \"/output/audio/slide_2.flac\", \"/output/audio/slide_3.flac\"]",
-  "slideDurations": "[8.88, 9.32, 8.84]",
-  "textSlides": "[\"Our solar system is made up of the Sun and everything that orbits it, including planets, moons, asteroids, and comets.\", \"The eight planets are Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune, each with unique characteristics.\", \"The Sun's gravity holds the solar system together, while planets orbit in elliptical paths, influencing seasons and time.\"]",
-  "bgAnim": "39.51"
+  "backgroundImages": "[\"/slide_bg_0.png\", \"/slide_bg_1.png\", \"/slide_bg_2.png\", \"/slide_bg_3.png\", \"/slide_bg_4.png\", \"/slide_bg_5.png\", \"/slide_bg_6.png\", \"/background.png\", \"/background.png\", \"/background.png\"]",
+  "slideAudioFiles": "[\"/output/audio/slide_0.flac\", \"/output/audio/slide_1.flac\", \"/output/audio/slide_2.flac\", \"/output/audio/slide_3.flac\", \"/output/audio/slide_4.flac\", \"/output/audio/slide_5.flac\", \"/output/audio/slide_6.flac\", \"/output/audio/slide_7.flac\", \"/output/audio/slide_8.flac\", \"/output/audio/slide_9.flac\", \"/output/audio/slide_10.flac\"]",
+  "slideDurations": "[6.24, 7.0, 6.76, 6.0, 6.04, 6.84, 6.64, 7.24, 6.04, 6.6]",
+  "textSlides": "[\"Artificial intelligence is rapidly transforming many aspects of our lives and work.\", \"AI powers automation, boosting efficiency across industries from manufacturing to finance.\", \"Machine learning algorithms enable personalized experiences in healthcare and education.\", \"AI-driven diagnostics offer faster and more accurate medical diagnoses for patients.\", \"Self-driving cars promise safer and more efficient transportation systems in the future.\", \"AI is used to analyze massive datasets, uncovering hidden patterns and valuable insights.\", \"Natural language processing facilitates seamless communication between humans and computers.\", \"AI is fueling creativity in arts and entertainment through generative design and music.\", \"Ethical considerations are crucial to ensure responsible development and deployment of AI.\", \"AI's potential is vast, but requires thoughtful planning and regulation for a positive future.\"]",
+  "bgAnim": "135"
 }

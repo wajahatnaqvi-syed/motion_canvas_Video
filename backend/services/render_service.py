@@ -463,13 +463,6 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
             # Remove quoted strings — AI models often render quoted text as visible text
             p = _re.sub(r'"[^"]+"', '', p)
             p = _re.sub(r"'[^']+'", '', p)
-            # Remove the topic name itself to prevent it from appearing as text
-            if request.topic:
-                p = p.replace(request.topic, 'the topic concept')
-                # Also remove individual significant words from topic (3+ chars)
-                for word in request.topic.split():
-                    if len(word) >= 4 and word.lower() not in ('what', 'does', 'with', 'from', 'that', 'this', 'have', 'been', 'about'):
-                        p = _re.sub(r'\b' + _re.escape(word) + r'\b', '', p, flags=_re.IGNORECASE)
             return _re.sub(r'\s+', ' ', p).strip()
 
         def _build_image_prompt(description: str) -> str:
@@ -481,19 +474,18 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
             if i < len(image_prompts) and image_prompts[i]:
                 slide_prompts.append(_build_image_prompt(image_prompts[i]))
             else:
-                # Describe a visual scene — avoid quoting slide text directly
+                # Describe a visual scene related to the slide content
                 slide_prompts.append(_build_image_prompt(
-                    f'Cinematic professional background scene for a technology presentation. '
-                    f'Sharp focus, clear details, vivid colors, photorealistic, 8k quality, well-lit scene, '
-                    f'no readable content anywhere in the image'
+                    f'Cinematic professional background scene visually representing the concept of {slide_text[:80]}. '
+                    f'Sharp focus, clear details, vivid colors, photorealistic, 8k quality, well-lit scene'
                 ))
 
-        # Build intro prompt — describe the VISUAL SCENE, never mention topic words
+        # Build intro prompt — visually related to the topic
         intro_prompt = _build_image_prompt(
             image_prompt or (
-                'Cinematic professional background scene with modern technology environment. '
-                'Sharp focus, clear details, vivid colors, photorealistic, 8k quality, '
-                'well-lit, detailed scene, no words visible anywhere'
+                f'Cinematic professional background scene visually representing the concept of '
+                f'{request.topic}. Modern environment, sharp focus, clear details, '
+                f'vivid colors, photorealistic, 8k quality, well-lit, detailed scene'
             )
         )
 
