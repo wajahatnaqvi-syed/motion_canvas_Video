@@ -1,11 +1,11 @@
 {
   "circleColor": "#D4AF37",
   "bgColor": "#08090d",
-  "topic": "How Does the Internet Work?",
+  "topic": "The Solar System Explained",
   "backgroundImage": "/background.png",
   "backgroundImages": "[\"/slide_bg_0.png\", \"/slide_bg_1.png\", \"/slide_bg_2.png\"]",
   "slideAudioFiles": "[\"/output/audio/slide_0.flac\", \"/output/audio/slide_1.flac\", \"/output/audio/slide_2.flac\", \"/output/audio/slide_3.flac\"]",
-  "slideDurations": "[6.36, 6.16, 6.24]",
-  "textSlides": "[\"The Internet is a global network connecting billions of devices using standardized protocols.\", \"Data travels in packets, routed across networks by devices like routers and servers.\", \"From websites to email, it enables communication and information access worldwide.\"]",
+  "slideDurations": "[8.88, 9.32, 8.84]",
+  "textSlides": "[\"Our solar system is made up of the Sun and everything that orbits it, including planets, moons, asteroids, and comets.\", \"The eight planets are Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune, each with unique characteristics.\", \"The Sun's gravity holds the solar system together, while planets orbit in elliptical paths, influencing seasons and time.\"]",
   "bgAnim": "39.51"
 }
