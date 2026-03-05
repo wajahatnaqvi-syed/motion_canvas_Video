@@ -276,31 +276,26 @@ export default makeScene2D(function* (view) {
 
   // ═════════════════════════════════════════════════════════════════════════
   //  TEXT SLIDES — dynamic content from API
-  //  Slides animate in from different directions (right, bottom, left, top)
-  //  and exit in the opposite direction for dynamic, engaging transitions.
+  //  Slides alternate between small left-to-right and right-to-left
+  //  horizontal transitions for a clean, consistent feel.
   // ═════════════════════════════════════════════════════════════════════════
 
   // Direction presets: [enterX, enterY, exitX, exitY]
+  // Only horizontal movement — small offsets for subtle, polished transitions
   const slideDirections: [number, number, number, number][] = [
-    [ 300,   0, -300,    0],  // enter from RIGHT,  exit to LEFT
-    [   0, 250,    0, -250],  // enter from BOTTOM,  exit to TOP
-    [-300,   0,  300,    0],  // enter from LEFT,   exit to RIGHT
-    [   0,-250,    0,  250],  // enter from TOP,    exit to BOTTOM
+    [ 200,   0, -200,    0],  // enter from RIGHT,  exit to LEFT
+    [-200,   0,  200,    0],  // enter from LEFT,   exit to RIGHT
   ];
 
   // Subtle rotation per direction to add depth
   const slideRotations: [number, number][] = [
-    [ 3, -3],   // enter tilted right, exit tilted left
-    [ 0,  0],   // vertical: no rotation
-    [-3,  3],   // enter tilted left, exit tilted right
-    [ 0,  0],   // vertical: no rotation
+    [ 2, -2],   // enter tilted right, exit tilted left
+    [-2,  2],   // enter tilted left, exit tilted right
   ];
 
   // Scale variations for entrance
   const slideScales: [number, number][] = [
-    [0.92, 0.92],  // enter slightly small, exit slightly small
-    [0.95, 0.95],
-    [0.92, 0.92],
+    [0.95, 0.95],  // enter slightly small, exit slightly small
     [0.95, 0.95],
   ];
 
@@ -326,12 +321,16 @@ export default makeScene2D(function* (view) {
     const [enterScale, exitScale] = slideScales[dirIdx];
 
     // ── Crossfade background image to match this slide's topic ──
-    if (bgImages[i] && bgImages[i] !== '') {
+    // Each slide gets its own background from bgImages[]. The image layers
+    // stack in bgContainer — new one fades in on top. This ensures the
+    // background visually changes to match each slide's content.
+    const slideBgSrc = bgImages[i] || '';
+    if (slideBgSrc !== '') {
       const newBgRef = createRef<Img>();
       bgContainer().add(
         <Img
           ref={newBgRef}
-          src={bgImages[i]}
+          src={slideBgSrc}
           width={1920}
           height={1080}
           opacity={0}
@@ -487,7 +486,7 @@ export default makeScene2D(function* (view) {
     const driftX = i % 2 === 0 ? 60 : -60;
 
     yield* all(
-      yield* waitFor(holdDuration),
+      waitFor(holdDuration),
       slideCard().x(driftX, holdDuration * 0.5, easeInOutCubic),
       slideCard().y(8, holdDuration * 0.5, easeInOutCubic),
       slideCard().scale(1.01, holdDuration, linear),

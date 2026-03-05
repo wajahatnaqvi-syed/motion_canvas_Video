@@ -35,9 +35,13 @@ RENDER_SERVICE_URL = "http://localhost:4000"
 BGIMAGE_BLOCKING_TIME = 1.0
 # Intro: ring(1.2s) + corners(0.4s) + waitFor(2.0s) = 3.6s
 INTRO_BLOCKING_TIME = 3.6
+# Per-slide background crossfade: yield* newBgRef.opacity(1, 0.6) = 0.6s
+# This happens BEFORE each slide's transition when bgImages[i] is set.
+SLIDE_BG_CROSSFADE_TIME = 0.6
 # Per-slide transition: yield* all(exit 0.55s, enter delay(0.12)+0.6s) = 0.72s
 SLIDE_TRANSITION_TIME = 0.72
-# Per-slide reveal: yield* all(header 0.4s, bar 0.5s, text delay(0.15)+0.4s) = 0.55s
+# Per-slide reveal: yield* all(header 0.4s, bar 0.5s, text delay(0.15)+0.4s,
+#   counter delay(0.25)+0.3s) = max(0.4, 0.5, 0.55, 0.55) = 0.55s
 # This is a SEPARATE yield* block after the transition.
 SLIDE_REVEAL_TIME = 0.55
 # Text fades in at delay(0.15) inside the reveal block
@@ -167,6 +171,7 @@ async def _create_timed_audio(
     # ── 2. Build sync manifest (integer ms — ONE source of truth) ────────
     BGIMAGE_MS    = round(BGIMAGE_BLOCKING_TIME * 1000)   # 1000
     INTRO_MS      = round(INTRO_BLOCKING_TIME * 1000)     # 3600
+    BG_CROSS_MS   = round(SLIDE_BG_CROSSFADE_TIME * 1000) # 600
     TRANSITION_MS = round(SLIDE_TRANSITION_TIME * 1000)   # 720
     REVEAL_MS     = round(SLIDE_REVEAL_TIME * 1000)       # 550
     TEXT_DELAY_MS = round(TEXT_APPEAR_DELAY * 1000)        # 150
@@ -177,7 +182,9 @@ async def _create_timed_audio(
     cumulative_ms = 0
 
     for i in range(len(slide_audio_files)):
-        audio_start = PRE_SLIDE_MS + cumulative_ms + TRANSITION_MS + TEXT_DELAY_MS
+        # Each slide's timeline: bgCrossfade(0.6s) + transition(0.72s) + reveal → text appears
+        # Audio should start when text becomes visible (after crossfade + transition + text delay)
+        audio_start = PRE_SLIDE_MS + cumulative_ms + BG_CROSS_MS + TRANSITION_MS + TEXT_DELAY_MS
         dur = real_dur_ms[i]
         hold_ms = round(slide_durations[i] * 1000) if i < len(slide_durations) else 5000
 
@@ -195,7 +202,8 @@ async def _create_timed_audio(
             "textStartFrame": round(audio_start * 30 / 1000),
             "holdMs": effective_hold_ms,
         })
-        cumulative_ms += TRANSITION_MS + REVEAL_MS + effective_hold_ms
+        # Per-slide total blocking: bgCrossfade + transition + reveal + hold
+        cumulative_ms += BG_CROSS_MS + TRANSITION_MS + REVEAL_MS + effective_hold_ms
 
     # Calculate total video duration (approximate — render determines exact)
     total_video_ms = PRE_SLIDE_MS + cumulative_ms + round(OUTRO_BLOCKING_TIME * 1000)
@@ -287,11 +295,18 @@ async def _create_timed_audio(
     )
     logger.info("[sync:%s] ── End Report ──", job_id)
 
-    # Tidy temp files (keep manifest + timed_master + normalised WAVs)
+    # Tidy temp files (keep manifest + timed_master only)
     for seg in segments:
         if "/_sil_" in seg:
             try:
                 Path(seg).unlink(missing_ok=True)
+            except Exception:
+                pass
+    # Clean normalised per-slide WAVs — they're baked into timed_master now
+    for n in normalised:
+        if n:
+            try:
+                Path(n).unlink(missing_ok=True)
             except Exception:
                 pass
     try:
@@ -307,12 +322,19 @@ async def _create_timed_audio(
 
 
 # Duration presets: maps target seconds → { slides, slideHold, introHold, outroHold, bgAnim }
+# Animation overhead per video:
+#   fixed = bgImage(1.0s) + intro(3.6s) + outro(5.3s) = 9.9s
+#   per slide = bgCrossfade(0.6s) + transition(0.72s) + reveal(0.55s) = 1.87s
+# So N slides need: 9.9 + N*1.87 + N*holdTime seconds.
+# Note: for short durations the actual video may exceed the target
+# because each slide is guaranteed a minimum 3s hold time.
 DURATION_CONFIG = {
     3:   {"slides": 1,  "slideHold": 1.5, "introHold": 0.2, "outroHold": 0.2, "bgAnim": 5},
-    10:  {"slides": 3,  "slideHold": 2,  "introHold": 0.3, "outroHold": 0.3, "bgAnim": 15},
-    20:  {"slides": 3,  "slideHold": 5,  "introHold": 1,   "outroHold": 1.5, "bgAnim": 25},
-    60:  {"slides": 6,  "slideHold": 7,  "introHold": 2,   "outroHold": 3,   "bgAnim": 75},
-    120: {"slides": 10, "slideHold": 10, "introHold": 3,   "outroHold": 4,   "bgAnim": 135},
+    10:  {"slides": 3,  "slideHold": 3,   "introHold": 0.3, "outroHold": 0.3, "bgAnim": 30},
+    20:  {"slides": 3,  "slideHold": 3,   "introHold": 1,   "outroHold": 1.5, "bgAnim": 30},
+    30:  {"slides": 3,  "slideHold": 5,   "introHold": 1,   "outroHold": 2,   "bgAnim": 40},
+    60:  {"slides": 5,  "slideHold": 7,   "introHold": 2,   "outroHold": 3,   "bgAnim": 75},
+    120: {"slides": 10, "slideHold": 10,  "introHold": 3,   "outroHold": 4,   "bgAnim": 135},
 }
 
 
@@ -389,6 +411,19 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
 
         # ── Step 2: ComfyUI image generation (per-slide + intro) ─────────────
         # Always generate background images — never skip, regardless of skip_image flag.
+        # Clean old slide background images from public/ to free disk space.
+        # Previous renders may have left slide_bg_*.png files that are no longer needed.
+        try:
+            for old_bg in settings.public_dir.glob("slide_bg_*.png"):
+                old_bg.unlink(missing_ok=True)
+                logger.info("[render:%s] Cleaned old background: %s", job_id, old_bg.name)
+            old_main = settings.public_dir / "background.png"
+            if old_main.exists():
+                old_main.unlink(missing_ok=True)
+                logger.info("[render:%s] Cleaned old background.png", job_id)
+        except Exception as exc:
+            logger.warning("[render:%s] Could not clean old backgrounds: %s", job_id, exc)
+
         await job_store.update_job(
             job_id,
             status=JobStatus.GENERATING_IMAGE,
@@ -399,46 +434,47 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
         actual_slides_count = len(slides)
 
         # Build per-slide prompts (fall back to generic ones)
-        anti_text = (
-            ". CRITICAL: The image must contain absolutely NO text, NO words, "
-            "NO letters, NO numbers, NO writing, NO typography, NO signs, "
-            "NO labels, NO captions, NO watermarks, NO logos, NO titles, "
-            "NO subtitles, NO annotations anywhere in the image. "
-            "Pure visual scene only, zero textual elements of any kind."
+        # Flux 2 has NO negative prompt — the only way to suppress text in
+        # generated images is to put the instruction at the BEGINNING of the
+        # positive prompt where the model pays the most attention.
+        anti_text_prefix = (
+            "Text-free photograph with absolutely no text, no words, no letters, "
+            "no numbers, no writing, no signs, no labels, no watermarks, no logos. "
+            "Pure visual scene only. "
         )
+        anti_text_suffix = (
+            ". The image must not contain any text, writing, or typography of any kind."
+        )
+
+        def _clean_prompt(p: str) -> str:
+            """Remove blur keywords and normalize."""
+            for w in ['bokeh', 'shallow depth of field', 'blurred', 'blurry',
+                      'out of focus', 'bokeh background', 'abstract soft']:
+                p = p.replace(w, 'sharp detail')
+            return p
+
+        def _build_image_prompt(description: str) -> str:
+            """Wrap a scene description with anti-text prefix + suffix."""
+            return anti_text_prefix + _clean_prompt(description) + anti_text_suffix
 
         slide_prompts: list[str] = []
         for i, slide_text in enumerate(slides):
             if i < len(image_prompts) and image_prompts[i]:
-                p = image_prompts[i]
-                # Remove bokeh/blur keywords from AI-generated prompts
-                for blur_word in ['bokeh', 'shallow depth of field', 'blurred', 'blurry', 'out of focus']:
-                    p = p.replace(blur_word, 'sharp detail')
-                if "no text" not in p.lower():
-                    p += anti_text
-                slide_prompts.append(p)
+                slide_prompts.append(_build_image_prompt(image_prompts[i]))
             else:
-                slide_prompts.append(
+                slide_prompts.append(_build_image_prompt(
                     f'Cinematic professional background scene directly representing the concept of: {slide_text[:100]}. '
                     f'Sharp focus, clear details, vivid colors, photorealistic, 8k quality, well-lit scene'
-                    + anti_text
-                )
+                ))
 
         # Build intro prompt
-        intro_prompt = image_prompt or (
-            f'Cinematic professional background scene directly related to '
-            f'"{request.topic}". Modern environment, sharp focus, clear details, '
-            f"vivid colors, photorealistic, 8k quality, well-lit, detailed scene"
-            + anti_text
+        intro_prompt = _build_image_prompt(
+            image_prompt or (
+                f'Cinematic professional background scene directly related to '
+                f'"{request.topic}". Modern environment, sharp focus, clear details, '
+                f"vivid colors, photorealistic, 8k quality, well-lit, detailed scene"
+            )
         )
-
-        # Remove bokeh/blur/abstract keywords from AI-generated prompts
-        for blur_word in ['bokeh', 'shallow depth of field', 'blurred', 'blurry', 'out of focus', 'bokeh background', 'abstract soft']:
-            intro_prompt = intro_prompt.replace(blur_word, 'sharp detail')
-        if "sharp focus" not in intro_prompt.lower():
-            intro_prompt += ", sharp focus, high definition"
-        if "no text" not in intro_prompt.lower():
-            intro_prompt += anti_text
 
         # Generate intro image first
         logger.info("[render:%s] Generating intro background …", job_id)
@@ -448,6 +484,11 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
             logger.info("[render:%s] Intro image: %s", job_id, background_image)
         except Exception as exc:
             logger.error("[render:%s] Intro image FAILED: %s", job_id, exc)
+            # Fall back to existing background.png from a previous render
+            fallback_bg = settings.public_dir / "background.png"
+            if fallback_bg.exists():
+                background_image = "/background.png"
+                logger.info("[render:%s] Using existing background.png as fallback", job_id)
 
         # Generate per-slide backgrounds in batch
         await job_store.update_job(
@@ -489,17 +530,27 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
         # bgImage = yield*(opacity(1,1)) = 1.0s
         # intro = ring(1.2) + corners(0.4) + waitFor(2.0) = 3.6s
         # outro = exit(0.7) + ring(0.8) + title(0.8) + waitFor(3.0) = 5.3s
-        # per slide = transition(0.72) + reveal(0.55) + holdDuration
+        # per slide = bgCrossfade(0.6) + transition(0.72) + reveal(0.55) + hold
         BGIMAGE_TOTAL = BGIMAGE_BLOCKING_TIME         # 1.0s
         INTRO_TOTAL = INTRO_BLOCKING_TIME              # 3.6s
         OUTRO_TOTAL = OUTRO_BLOCKING_TIME              # 5.3s
-        PER_SLIDE_OVERHEAD = SLIDE_TRANSITION_TIME + SLIDE_REVEAL_TIME  # 1.27s
+        PER_SLIDE_OVERHEAD = SLIDE_BG_CROSSFADE_TIME + SLIDE_TRANSITION_TIME + SLIDE_REVEAL_TIME  # 1.87s
 
         fixed_time = BGIMAGE_TOTAL + INTRO_TOTAL + OUTRO_TOTAL
         slide_overheads = actual_slides * PER_SLIDE_OVERHEAD
         available_for_holds = request.duration - fixed_time - slide_overheads
-        slide_hold = max(1.0, available_for_holds / max(actual_slides, 1))
-        bg_anim = request.duration + 15
+        slide_hold = max(3.0, available_for_holds / max(actual_slides, 1))
+        # If the requested duration is too short for the number of slides,
+        # the actual video will be longer than requested — that's OK.
+        actual_duration = fixed_time + slide_overheads + actual_slides * slide_hold
+        bg_anim = max(request.duration, actual_duration) + 15
+        if actual_duration > request.duration + 5:
+            logger.warning(
+                "[render:%s] Requested %ds but %d slides need %.1fs minimum "
+                "(slideHold=%.1fs) — video will be %.1fs",
+                job_id, request.duration, actual_slides, actual_duration,
+                slide_hold, actual_duration,
+            )
 
         logger.info(
             "[render:%s] Duration calc: target=%ds, slides=%d, slideHold=%.1fs, "

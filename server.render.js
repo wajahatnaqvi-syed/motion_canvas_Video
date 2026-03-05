@@ -27,6 +27,12 @@ const VITE_PORT = 9000;
 const OUTPUT_DIR = path.join(__dirname, 'output');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 
+// Frame format: project.meta uses image/jpeg at quality 80 to reduce
+// frame size from ~4.5 MB (PNG) to ~200-400 KB (JPEG) — a 10-15x reduction.
+// This is the single most important change for preventing ENOSPC on tight disks.
+const FRAME_EXT = '.jpeg';  // matches project.meta fileType: "image/jpeg"
+const FRAME_GLOB = '%06d.jpeg';  // for FFmpeg -i pattern
+
 // ── Vite dev server ─────────────────────────────────────────────────────────
 
 let viteProcess = null;
@@ -231,6 +237,7 @@ async function renderWithPuppeteer() {
     const startTime = Date.now();
     const TIMEOUT = 3600000; // 60 minutes (increased for slow machines)
     let lastFileCount = 0;
+    let lastHighestFrame = -1;
     let stableCount = 0;
 
     // Compute expected frame count directly from variables.json (reliable).
@@ -244,11 +251,12 @@ async function renderWithPuppeteer() {
       const textSlides = JSON.parse(vars.textSlides || '[]');
       const BGIMAGE_TIME = 1.0;
       const INTRO_TIME = 3.6;
+      const SLIDE_BG_CROSSFADE = 0.6;
       const SLIDE_TRANSITION = 0.72;
       const SLIDE_REVEAL = 0.55;
       const OUTRO_TIME = 5.3;
       const totalHold = slideDurations.reduce((a, b) => a + b, 0);
-      const slideOverhead = textSlides.length * (SLIDE_TRANSITION + SLIDE_REVEAL);
+      const slideOverhead = textSlides.length * (SLIDE_BG_CROSSFADE + SLIDE_TRANSITION + SLIDE_REVEAL);
       const totalDuration = BGIMAGE_TIME + INTRO_TIME + slideOverhead + totalHold + OUTRO_TIME;
       expectedFrames = Math.ceil(totalDuration * 30);
       console.log(`[render] Expected: ${totalDuration.toFixed(2)}s → ${expectedFrames} frames (${textSlides.length} slides, totalHold=${totalHold.toFixed(2)}s)`);
@@ -263,7 +271,7 @@ async function renderWithPuppeteer() {
           const durs = m[1].split(',').map(Number);
           const nSlides = parseInt(sMatch[1], 10);
           const totalHold = durs.reduce((a, b) => a + b, 0);
-          const totalDuration = 1.0 + 3.6 + nSlides * (0.72 + 0.55) + totalHold + 5.3;
+          const totalDuration = 1.0 + 3.6 + nSlides * (0.6 + 0.72 + 0.55) + totalHold + 5.3;
           expectedFrames = Math.ceil(totalDuration * 30);
           console.log(`[render] Expected (from console): ${totalDuration.toFixed(2)}s → ${expectedFrames} frames`);
         }
@@ -281,29 +289,30 @@ async function renderWithPuppeteer() {
      * Keeps the last KEEP_BUFFER frames untouched so Motion Canvas
      * doesn't hit write errors on frames it might still be flushing.
      */
-    const KEEP_BUFFER = 50;
-    // Estimate space needed: ~4.5 MB per PNG frame.
-    // Trigger cleanup when available space drops below this threshold.
-    // We set a high default (1 GB) and optionally go higher if we detect
-    // that the full render won't fit on disk.
-    let lowDiskMB = 1000;
+    const KEEP_BUFFER = 30;
+    // Trigger cleanup early — encoding 200 frames to MP4 needs ~50-100 MB
+    // temp space, so we must start well before disk is critically low.
+    // Dynamically set based on whether disk can hold all expected frames.
+    let LOW_DISK_MB = 2000;  // default: start cleaning at 2 GB free
     try {
       const dfOut = execSync("df --output=avail / | tail -1", { encoding: 'utf-8' }).trim();
       const availMB = Math.round(parseInt(dfOut, 10) / 1024);
       const estTotalMB = expectedFrames > 0 ? Math.ceil(expectedFrames * 4.5) : 2500;
       if (availMB < estTotalMB) {
-        // Disk can't hold all frames — use aggressive threshold so cleanup
-        // starts as soon as there are enough frames to encode.
-        lowDiskMB = Math.max(1500, Math.round(estTotalMB * 0.6));
-        console.log(`[render] Disk tight: ${availMB} MB free, est. need ${estTotalMB} MB → aggressive cleanup at ${lowDiskMB} MB`);
-      } else {
-        console.log(`[render] Disk OK: ${availMB} MB free, est. need ${estTotalMB} MB`);
+        // Disk can't hold all frames — be very aggressive
+        LOW_DISK_MB = Math.min(availMB - 200, Math.round(estTotalMB * 0.7));
+        LOW_DISK_MB = Math.max(LOW_DISK_MB, 1500);  // never below 1.5 GB
       }
+      console.log(`[render] Disk: ${availMB} MB free, est. need ${estTotalMB} MB, cleanup at ${LOW_DISK_MB} MB`);
     } catch { /* proceed with default threshold */ }
+
+    // Maximum frames to encode in a single batch — keeps FFmpeg fast
+    // and limits temp disk usage during encoding.
+    const MAX_BATCH = 200;
 
     async function progressiveCleanup(currentFrameCount) {
       // Only act when there are enough frames to be worth cleaning
-      if (currentFrameCount < KEEP_BUFFER + 50) return;
+      if (currentFrameCount < KEEP_BUFFER + 30) return;
 
       let availMB = Infinity;
       try {
@@ -311,75 +320,97 @@ async function renderWithPuppeteer() {
         availMB = Math.round(parseInt(dfOut, 10) / 1024);
       } catch { return; }
 
-      if (availMB > lowDiskMB) return;
+      if (availMB > LOW_DISK_MB) return;
 
-      const safeDeleteUpTo = currentFrameCount - KEEP_BUFFER;
-      if (safeDeleteUpTo <= encodedUpTo + 1) return;
+      console.log(`[render] Disk at ${availMB} MB (threshold ${LOW_DISK_MB} MB) — starting batch cleanup...`);
 
-      const deleteFrom = encodedUpTo + 1;
+      // Loop: encode & delete in small batches until disk is safe or nothing left to clean
+      let loops = 0;
+      while (loops < 20) {  // safety cap
+        loops++;
+        const safeDeleteUpTo = currentFrameCount - KEEP_BUFFER;
+        if (safeDeleteUpTo <= encodedUpTo + 1) break;  // nothing left to clean
 
-      // ── Encode frames to a partial MP4 BEFORE deleting ──
-      const partialIdx = partialVideos.length;
-      const partialFile = path.join(OUTPUT_DIR, `_partial_${partialIdx}.mp4`);
-      const partialConcatFile = path.join(OUTPUT_DIR, `_partial_concat_${partialIdx}.txt`);
+        const deleteFrom = encodedUpTo + 1;
+        // Limit this batch to MAX_BATCH frames
+        const batchEnd = Math.min(deleteFrom + MAX_BATCH, safeDeleteUpTo);
 
-      const lines = [];
-      for (let i = deleteFrom; i < safeDeleteUpTo; i++) {
-        const framePath = path.join(pngDir, String(i).padStart(6, '0') + '.png');
-        if (fs.existsSync(framePath)) {
-          lines.push(`file '${framePath}'\nduration 0.0333333`);
+        // ── Encode batch to a partial MP4 BEFORE deleting ──
+        const partialIdx = partialVideos.length;
+        const partialFile = path.join(OUTPUT_DIR, `_partial_${partialIdx}.mp4`);
+        const partialConcatFile = path.join(OUTPUT_DIR, `_partial_concat_${partialIdx}.txt`);
+
+        const lines = [];
+        for (let i = deleteFrom; i < batchEnd; i++) {
+          const framePath = path.join(pngDir, String(i).padStart(6, '0') + FRAME_EXT);
+          if (fs.existsSync(framePath)) {
+            lines.push(`file '${framePath}'\nduration 0.0333333`);
+          }
         }
-      }
 
-      if (lines.length > 0) {
+        if (lines.length === 0) break;
+
         fs.writeFileSync(partialConcatFile, lines.join('\n') + '\n');
         try {
           execSync(
-            `ffmpeg -y -f concat -safe 0 -i "${partialConcatFile}" -c:v libx264 -pix_fmt yuv420p -preset fast "${partialFile}" 2>&1`,
-            { stdio: 'pipe', timeout: 180000 },
+            `ffmpeg -y -f concat -safe 0 -i "${partialConcatFile}" -c:v libx264 -pix_fmt yuv420p -preset ultrafast "${partialFile}" 2>&1`,
+            { stdio: 'pipe', timeout: 120000 },
           );
           partialVideos.push(partialFile);
-          console.log(`[render] Encoded frames ${String(deleteFrom).padStart(6,'0')}–${String(safeDeleteUpTo - 1).padStart(6,'0')} → ${path.basename(partialFile)} (${lines.length} frames)`);
+          console.log(`[render] Batch ${loops}: encoded frames ${String(deleteFrom).padStart(6,'0')}–${String(batchEnd - 1).padStart(6,'0')} → ${path.basename(partialFile)} (${lines.length} frames)`);
         } catch (encErr) {
           console.warn(`[render] Failed to encode partial MP4 — NOT deleting frames: ${(encErr.message || '').slice(-200)}`);
           try { fs.unlinkSync(partialConcatFile); } catch {}
           return;  // Don't delete frames if encoding failed
         }
         try { fs.unlinkSync(partialConcatFile); } catch {}
-      }
 
-      // Now safe to delete the encoded PNGs
-      let deleted = 0;
-      for (let i = deleteFrom; i < safeDeleteUpTo; i++) {
-        const framePath = path.join(pngDir, String(i).padStart(6, '0') + '.png');
+        // Now safe to delete the encoded PNGs from this batch
+        let deleted = 0;
+        for (let i = deleteFrom; i < batchEnd; i++) {
+          const framePath = path.join(pngDir, String(i).padStart(6, '0') + FRAME_EXT);
+          try {
+            if (fs.existsSync(framePath)) {
+              fs.unlinkSync(framePath);
+              deleted++;
+            }
+          } catch { /* ignore */ }
+        }
+        encodedUpTo = batchEnd - 1;
+        console.log(`[render] Batch ${loops}: freed ${deleted} PNGs (encodedUpTo=${encodedUpTo})`);
+
+        // Recheck disk — stop if we're safe now
         try {
-          if (fs.existsSync(framePath)) {
-            fs.unlinkSync(framePath);
-            deleted++;
-          }
-        } catch { /* ignore */ }
-      }
-      encodedUpTo = safeDeleteUpTo - 1;
-      if (deleted > 0) {
-        console.log(`[render] Disk low (${availMB} MB) — freed ${deleted} PNGs after encoding to partial MP4`);
+          const dfOut2 = execSync("df --output=avail / | tail -1", { encoding: 'utf-8' }).trim();
+          availMB = Math.round(parseInt(dfOut2, 10) / 1024);
+          console.log(`[render] After batch ${loops}: ${availMB} MB free`);
+          if (availMB > LOW_DISK_MB) break;  // enough space recovered
+        } catch { break; }
       }
     }
 
     while (Date.now() - startTime < TIMEOUT) {
-      await new Promise((r) => setTimeout(r, 3000));
+      await new Promise((r) => setTimeout(r, 2000));  // check every 2s instead of 3s
 
       if (fs.existsSync(OUTPUT_DIR)) {
         const files = fs.readdirSync(OUTPUT_DIR, { recursive: true }).map(String);
-        const fileCount = files.filter(
-          (f) => f.endsWith('.png'),
-        ).length;
+        const pngFiles = files.filter((f) => f.endsWith(FRAME_EXT) || f.endsWith('.png'));
+        const fileCount = pngFiles.length;
 
-        if (fileCount > 0 && fileCount !== lastFileCount) {
+        // Find the highest frame number (not just count) — needed after cleanup deletes earlier frames
+        let highestFrame = 0;
+        for (const f of pngFiles) {
+          const base = path.basename(f, path.extname(f));
+          const num = parseInt(base, 10);
+          if (!isNaN(num) && num > highestFrame) highestFrame = num;
+        }
+
+        if (fileCount > 0 && (fileCount !== lastFileCount || highestFrame > lastFileCount)) {
           const elapsed = ((Date.now() - startTime) / 1000).toFixed(0);
-          console.log(`[render] Progress: ${fileCount} frames (${elapsed}s elapsed)...`);
-          // Proactively encode-and-delete frames when disk is running low
+          console.log(`[render] Progress: ${fileCount} PNGs on disk, highest frame #${highestFrame} (${elapsed}s elapsed)...`);
+          // Use highestFrame+1 as the "total frames rendered so far"
           try {
-            await progressiveCleanup(fileCount);
+            await progressiveCleanup(highestFrame + 1);
           } catch (cleanupErr) {
             console.warn(`[render] Progressive cleanup error (non-fatal): ${cleanupErr.message}`);
           }
@@ -407,40 +438,34 @@ async function renderWithPuppeteer() {
         // NOTE: We do NOT use "[SCENE] Animation complete" for detection because
         // it fires during Motion Canvas recalculation (before frame export starts),
         // which caused false early termination.
-        if (fileCount > 0 && fileCount === lastFileCount) {
+        // Use highestFrame+1 (total rendered) for expected comparison since cleanup deletes PNGs
+        const totalRendered = highestFrame + 1;
+        if (totalRendered > 0 && highestFrame === lastHighestFrame) {
           stableCount++;
 
           // Determine the appropriate threshold
-          // NEVER use a short threshold unless we've reached the expected
-          // frame count. Individual frames can take 30+ seconds on slow
-          // hardware, so even early in the render we need patience.
           let threshold;
-          if (expectedFrames > 0 && fileCount >= expectedFrames - 5) {
-            // We've reached the expected count — short wait for any final frames
-            threshold = 10; // 30 seconds
-          } else if (expectedFrames > 0 && fileCount >= expectedFrames * 0.9) {
-            // Very close to expected — moderate patience
-            threshold = 60; // 3 minutes
+          if (expectedFrames > 0 && totalRendered >= expectedFrames - 5) {
+            threshold = 10; // 20 seconds
+          } else if (expectedFrames > 0 && totalRendered >= expectedFrames * 0.9) {
+            threshold = 60; // 2 minutes
           } else {
-            // Rendering still in progress (or unknown expected count)
-            // EXTREMELY patient threshold to prevent premature cutoff on slow hardware
-            threshold = 300; // 15 minutes (was 6)
+            threshold = 300; // 10 minutes
           }
 
           if (stableCount >= threshold) {
-            console.log(`[render] Complete: ${fileCount} frames exported (stable for ${stableCount * 3}s, expected=${expectedFrames})`);
-            // Dump all [SCENE] logs
+            console.log(`[render] Complete: ${totalRendered} total frames rendered (stable for ${stableCount * 2}s, expected=${expectedFrames})`);
             const sceneLogs = logs.filter(l => l.includes('[SCENE]'));
             console.log(`[render] Scene logs (${sceneLogs.length} entries):`);
             sceneLogs.forEach(l => console.log('  ', l));
-            // Warn if we stopped well short of expected
-            if (expectedFrames > 0 && fileCount < expectedFrames * 0.8) {
-              console.warn(`[render] WARNING: Only ${fileCount}/${expectedFrames} frames rendered — possible premature cutoff`);
+            if (expectedFrames > 0 && totalRendered < expectedFrames * 0.8) {
+              console.warn(`[render] WARNING: Only ${totalRendered}/${expectedFrames} frames rendered — possible premature cutoff`);
             }
-            return { files, videoFile: null, frameCount: fileCount, totalFrames: fileCount, encodedUpTo, partialVideos };
+            return { files, videoFile: null, frameCount: fileCount, totalFrames: totalRendered, encodedUpTo, partialVideos };
           }
         } else {
           stableCount = 0;
+          lastHighestFrame = highestFrame;
           lastFileCount = fileCount;
         }
       }
@@ -469,7 +494,7 @@ function convertToMp4(totalFrames, encodedUpTo, partialVideos = []) {
 
   // Count remaining PNGs
   const pngs = fs.existsSync(pngDir)
-    ? fs.readdirSync(pngDir).filter(f => f.endsWith('.png')).sort()
+    ? fs.readdirSync(pngDir).filter(f => f.endsWith(FRAME_EXT) || f.endsWith('.png')).sort()
     : [];
 
   const hasPartials = partialVideos.length > 0;
@@ -506,6 +531,12 @@ function convertToMp4(totalFrames, encodedUpTo, partialVideos = []) {
         try { fs.unlinkSync(remConcatFile); } catch {}
         allParts.push(remainingMp4);
         console.log(`[ffmpeg] Encoded ${pngs.length} remaining PNGs to partial`);
+
+        // Delete remaining PNGs immediately to free space for final concat
+        for (const f of pngs) {
+          try { fs.unlinkSync(path.join(pngDir, f)); } catch {}
+        }
+        console.log(`[ffmpeg] Freed ${pngs.length} remaining PNGs before final concat`);
       }
 
       // Step 2: concat all partials into final video
@@ -539,7 +570,7 @@ function convertToMp4(totalFrames, encodedUpTo, partialVideos = []) {
     } else {
       // Sequential frames — use standard pattern
       execSync(
-        `ffmpeg -y -framerate 30 -i "${pngDir}/%06d.png" -c:v libx264 -pix_fmt yuv420p -preset fast -movflags +faststart "${mp4Path}" 2>&1`,
+        `ffmpeg -y -framerate 30 -i "${pngDir}/${FRAME_GLOB}" -c:v libx264 -pix_fmt yuv420p -preset fast -movflags +faststart "${mp4Path}" 2>&1`,
         { stdio: 'pipe', timeout: 300000 },
       );
     }
@@ -664,7 +695,7 @@ app.post('/render', async (req, res) => {
     // ── Clean old output to maximize available space ──
     const oldPngDirPre = path.join(OUTPUT_DIR, 'project');
     if (fs.existsSync(oldPngDirPre)) {
-      const oldPngs = fs.readdirSync(oldPngDirPre).filter(f => f.endsWith('.png'));
+      const oldPngs = fs.readdirSync(oldPngDirPre).filter(f => f.endsWith(FRAME_EXT) || f.endsWith('.png'));
       if (oldPngs.length > 0) {
         console.log(`[render] Cleaning ${oldPngs.length} old PNG frames to free space...`);
         fs.rmSync(oldPngDirPre, { recursive: true, force: true });
