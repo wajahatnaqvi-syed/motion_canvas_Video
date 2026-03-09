@@ -223,6 +223,13 @@ async def generate_content(topic: str, slide_count: int = 6) -> ContentResponse:
                     for s in slides
                 ]
             # ── Enforce slide count ──
+            if len(slides) > slide_count:
+                logger.info(
+                    "[gemini] Got %d slides, trimming to %d",
+                    len(slides), slide_count,
+                )
+                slides = slides[:slide_count]
+                image_prompts = image_prompts[:slide_count]
             if len(slides) < slide_count:
                 logger.warning(
                     "[gemini] Got %d slides, need %d — retrying with higher temperature",

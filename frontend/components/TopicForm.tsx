@@ -149,10 +149,9 @@ export default function TopicForm({ onStartRender, isLoading }: Props) {
               key={preset.value}
               onClick={() => {
                 setDuration(preset.value);
-                // Clear old slides — they may not match the new slide count
-                if (slides.length > 0 && slides.length !== preset.slides) {
-                  setSlides([]);
-                  setShowSlideEditor(false);
+                // Trim slides to match the new duration's max slide count
+                if (slides.length > preset.slides) {
+                  setSlides(slides.slice(0, preset.slides));
                 }
               }}
               disabled={isLoading}
@@ -324,6 +323,7 @@ export default function TopicForm({ onStartRender, isLoading }: Props) {
           slides={slides}
           onChange={setSlides}
           disabled={isLoading}
+          maxSlides={DURATION_PRESETS.find((p) => p.value === duration)?.slides ?? 10}
         />
       )}
     </div>

@@ -6,9 +6,10 @@ interface Props {
   slides: string[];
   onChange: (slides: string[]) => void;
   disabled?: boolean;
+  maxSlides?: number;
 }
 
-export default function SlideEditor({ slides, onChange, disabled }: Props) {
+export default function SlideEditor({ slides, onChange, disabled, maxSlides }: Props) {
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editValue, setEditValue] = useState("");
 
@@ -56,8 +57,9 @@ export default function SlideEditor({ slides, onChange, disabled }: Props) {
         </h3>
         <button
           onClick={handleAdd}
-          disabled={disabled}
+          disabled={disabled || (maxSlides !== undefined && slides.length >= maxSlides)}
           className="rounded border t-border px-3 py-1 text-xs t-text-muted hover:border-gold/50 hover:text-gold transition-colors disabled:opacity-40"
+          title={maxSlides !== undefined && slides.length >= maxSlides ? `Max ${maxSlides} slides for this duration` : undefined}
         >
           + Add Slide
         </button>

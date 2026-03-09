@@ -47,10 +47,24 @@ export default makeScene2D(function* (view) {
   const shortTopic =
     topic.length > MAX_HEADER ? topic.slice(0, MAX_HEADER) + '…' : topic;
 
-  // Dynamic font sizes based on topic length
-  const introFontSize = topic.length > 60 ? 48 : topic.length > 35 ? 60 : 82;
-  const introLetterSpacing = topic.length > 60 ? 4 : topic.length > 35 ? 8 : 14;
+  // Dynamic font sizes — must fit inside the intro circle
+  // Word count matters more than char count for vertical overflow
+  const wordCount = topic.trim().split(/\s+/).length;
+  const introFontSize =
+    topic.length > 60 ? 42 :
+    topic.length > 40 || wordCount > 5 ? 52 :
+    topic.length > 25 || wordCount > 3 ? 60 : 76;
+  const introLetterSpacing =
+    topic.length > 60 ? 4 :
+    topic.length > 40 ? 6 :
+    topic.length > 25 ? 8 : 12;
   const outroFontSize = topic.length > 60 ? 36 : topic.length > 35 ? 48 : 64;
+
+  // Ring sizes scale up for longer titles to keep text contained
+  const ringSize = topic.length > 40 || wordCount > 5 ? 620 : 560;
+  const outerRingSize = ringSize + 100;
+  const glowSize = ringSize - 20;
+  const textWidth = ringSize - 140;
 
   // ── Background color (user-chosen) ──────────────────────────────────────
   view.fill(bgColor);
@@ -66,25 +80,18 @@ export default makeScene2D(function* (view) {
   const bgRef = createRef<Img>();
   const overlayRef = createRef<Rect>();
 
-  if (bgImage) {
+  // Use explicit intro bg, or fall back to first slide background image
+  const introBg = bgImage || (bgImages.length > 0 ? bgImages[0] : '');
+
+  if (introBg) {
     bgContainer().add(
-      <>
-        <Img
-          ref={bgRef}
-          src={bgImage}
-          width={1920}
-          height={1080}
-          opacity={0}
-        />
-        {/* Dark overlay to hide any text baked into AI-generated background */}
-        <Rect
-          ref={overlayRef}
-          width={1920}
-          height={1080}
-          fill="rgba(0, 0, 0, 0.45)"
-          opacity={0}
-        />
-      </>,
+      <Img
+        ref={bgRef}
+        src={introBg}
+        width={1920}
+        height={1080}
+        opacity={0}
+      />,
     );
 
     // Wait for the image to load with a timeout to prevent render stalls
@@ -92,11 +99,11 @@ export default makeScene2D(function* (view) {
       bgRef().toPromise(),
       new Promise(resolve => setTimeout(resolve, 8000)),
     ]);
-    yield* all(
-      bgRef().opacity(1, 1, easeOutCubic),
-      overlayRef().opacity(1, 1, easeOutCubic),
-    );
+    yield* bgRef().opacity(1, 1, easeOutCubic);
   }
+
+  // ── Overlay removed — show background images clearly ──
+  // (overlayRef kept as ref but not added to scene)
 
   // ── Helper: corner brackets ─────────────────────────────────────────────
   function* cornerBracket(
@@ -140,10 +147,10 @@ export default makeScene2D(function* (view) {
   //  PERSISTENT DECORATIVE ELEMENTS — floating dots + scan lines
   //  Duration capped to avoid inflating scene length beyond content duration
   // ═════════════════════════════════════════════════════════════════════════
-  // Estimate total content duration: intro(3.6) + slides + outro(5.3) + bgImage(1)
+  // Estimate total content duration: intro(3.6) + slides + outro(5.6) + bgImage(1)
   const totalHold = slideDurations.reduce((a, b) => a + b, 0);
-  const slideOverhead = textSlides.length * (0.6 + 0.72 + 0.55);
-  const decoLifetime = Math.max(20, 1 + 3.6 + slideOverhead + totalHold + 5.3 + 2);
+  const slideOverhead = textSlides.length * (0.6 + 1.45 + 0.6);
+  const decoLifetime = Math.max(20, 1 + 3.6 + slideOverhead + totalHold + 5.6 + 2);
 
   const decoLayer = createRef<Node>();
   view.add(<Node ref={decoLayer} />);
@@ -187,89 +194,129 @@ export default makeScene2D(function* (view) {
   yield scanLine().y(540, decoLifetime, linear);
 
   // ═════════════════════════════════════════════════════════════════════════
-  //  SLIDE 1 — CINEMATIC INTRO  (~2.5 s)
+  //  CINEMATIC INTRO — sleek glass card with accent circle + title
   // ═════════════════════════════════════════════════════════════════════════
   const s1 = createRef<Node>();
-  const ring = createRef<Circle>();
-  const ring2 = createRef<Circle>();
+  const introOverlay = createRef<Rect>();    // full-screen dark vignette
+  const mainRing = createRef<Circle>();      // large centered accent ring
+  const outerRing = createRef<Circle>();     // outer decorative ring
+  const innerGlow = createRef<Circle>();     // soft filled glow circle
   const titleTxt = createRef<Txt>();
-  const accentBar = createRef<Rect>();
-  const subtitleTxt = createRef<Txt>();
+  const subtitleBar = createRef<Rect>();     // thin accent line under title
+  const topLabel = createRef<Txt>();         // small label above title
 
   view.add(
     <Node ref={s1}>
-      {/* Spinning decorative ring */}
-      <Circle
-        ref={ring}
-        width={520}
-        height={520}
-        stroke={() => accent()}
-        lineWidth={1.5}
-        startAngle={0}
-        endAngle={0}
-        opacity={0.25}
+      {/* Full-screen dark overlay for contrast */}
+      <Rect
+        ref={introOverlay}
+        width={1920}
+        height={1080}
+        fill="rgba(0, 0, 0, 0.6)"
+        opacity={0}
       />
-      {/* Second ring — counter-rotating */}
+      {/* Inner dark fill — solid background inside the ring for readability */}
       <Circle
-        ref={ring2}
-        width={580}
-        height={580}
-        stroke={() => accent()}
-        lineWidth={0.8}
-        startAngle={0}
-        endAngle={0}
-        opacity={0.1}
+        ref={innerGlow}
+        width={0}
+        height={0}
+        fill="rgba(0, 0, 0, 0.7)"
+        shadowColor="rgba(0,0,0,0.9)"
+        shadowBlur={80}
+        opacity={0}
       />
-      {/* Title — shows the topic */}
+      {/* Main accent ring — large, centered, draws in */}
+      <Circle
+        ref={mainRing}
+        width={ringSize}
+        height={ringSize}
+        stroke={() => accent()}
+        lineWidth={2.5}
+        startAngle={-90}
+        endAngle={-90}
+        opacity={0.9}
+      />
+      {/* Outer decorative ring — larger, thinner */}
+      <Circle
+        ref={outerRing}
+        width={outerRingSize}
+        height={outerRingSize}
+        stroke={() => accent()}
+        lineWidth={1}
+        startAngle={90}
+        endAngle={90}
+        opacity={0.3}
+      />
+      {/* Small label above title */}
+      <Txt
+        ref={topLabel}
+        text="▸ NOW PRESENTING"
+        fontFamily="Inter, sans-serif"
+        fontWeight={600}
+        fontSize={14}
+        letterSpacing={8}
+        fill={() => accent()}
+        opacity={0}
+        y={-(ringSize / 2 - 80)}
+      />
+      {/* Title — large, centered inside the ring */}
       <Txt
         ref={titleTxt}
         text={topic.toUpperCase()}
         fontFamily="Inter, sans-serif"
-        fontWeight={700}
+        fontWeight={800}
         fontSize={introFontSize}
         letterSpacing={introLetterSpacing}
         fill="#ffffff"
         opacity={0}
-        y={-10}
+        y={0}
         textWrap
         textAlign="center"
-        width={1400}
+        width={textWidth}
+        shadowColor="rgba(0,0,0,1)"
+        shadowBlur={40}
+        shadowOffsetY={3}
       />
-      {/* Accent bar */}
+      {/* Thin accent line below title */}
       <Rect
-        ref={accentBar}
-        y={70}
-        height={3}
+        ref={subtitleBar}
+        y={ringSize / 2 - 80}
+        height={2}
         width={0}
-        radius={2}
+        radius={1}
         fill={() => accent()}
-      />
-      {/* Subtitle */}
-      <Txt
-        ref={subtitleTxt}
-        text=""
-        fontFamily="Inter, sans-serif"
-        fontWeight={400}
-        fontSize={22}
-        letterSpacing={6}
-        fill="#666670"
-        opacity={0}
-        y={110}
+        opacity={0.8}
       />
     </Node>,
   );
 
-  // Ring draws in while spinning
-  yield ring().rotation(360, 4, linear);
-  yield ring2().rotation(-360, 6, linear);
-  yield ring2().endAngle(360, 1.5, easeOutExpo);
+  // ── Phase 1: Dark overlay fades in (0.5s) ──
+  yield* introOverlay().opacity(1, 0.5, easeOutCubic);
+
+  // ── Phase 2: Rings draw in cinematically (1.2s) ──
   yield* all(
-    ring().endAngle(270, 1.2, easeOutExpo),
-    delay(0.15, titleTxt().opacity(1, 0.7, easeOutCubic)),
-    delay(0.15, titleTxt().y(-20, 0.7, easeOutCubic)),
-    delay(0.35, accentBar().width(440, 0.6, easeOutExpo)),
-    delay(0.55, subtitleTxt().opacity(1, 0.5, easeOutCubic)),
+    // Inner dark fill expands to match ring
+    innerGlow().width(glowSize, 1.0, easeOutExpo),
+    innerGlow().height(glowSize, 1.0, easeOutExpo),
+    innerGlow().opacity(1, 0.8, easeOutCubic),
+    // Main ring draws a full circle
+    mainRing().endAngle(270, 1.2, easeOutExpo),
+    // Outer ring draws in opposite direction (counter-spin feel)
+    delay(0.2, outerRing().endAngle(-270, 1.4, easeOutExpo)),
   );
+
+  // ── Phase 3: Title & label appear inside ring (0.7s) ──
+  yield* all(
+    topLabel().opacity(1, 0.5, easeOutCubic),
+    topLabel().y(-(ringSize / 2 - 70), 0.5, easeOutCubic),
+    delay(0.15, titleTxt().opacity(1, 0.6, easeOutCubic)),
+    delay(0.15, titleTxt().y(-10, 0.6, easeOutCubic)),
+    delay(0.35, subtitleBar().width(160, 0.5, easeOutExpo)),
+  );
+
+  // ── Phase 4: Gentle ring pulse while holding ──
+  yield mainRing().lineWidth(3.5, 2, easeInOutCubic);
+  yield outerRing().opacity(0.5, 2, easeInOutCubic);
 
   // Corner brackets
   yield* all(
@@ -287,34 +334,32 @@ export default makeScene2D(function* (view) {
 
   // ═════════════════════════════════════════════════════════════════════════
   //  TEXT SLIDES — dynamic content from API
-  //  Slides alternate between small left-to-right and right-to-left
-  //  horizontal transitions for a clean, consistent feel.
+  //  Slide 1: bottom-center with gentle left-right sway
+  //  Slide 2: bottom-right → top, fade up slow
+  //  Slide 3: bottom-left → top, fade up slow
+  //  Even slides (4,6,…) → right side   Odd slides (5,7,…) → left side
   // ═════════════════════════════════════════════════════════════════════════
 
-  // Direction presets: [enterX, enterY, exitX, exitY]
-  // Slides travel across the full screen — all 4 directions
-  const slideDirections: [number, number, number, number][] = [
-    [ 300,    0, -300,     0],  // enter from right,  exit to left
-    [   0,  250,    0,  -250],  // enter from below,  exit upward
-    [-300,    0,  300,     0],  // enter from left,   exit to right
-    [   0, -250,    0,   250],  // enter from above,  exit downward
-  ];
+  // Card dimensions — compact height, 5% wider than before (680 → 714)
+  const CARD_W = 714;
+  const CARD_H = 340;
+  const CARD_CONTENT_W = 610;
 
-  // NO rotation — slides stay perfectly straight
-  const slideRotations: [number, number][] = [
-    [0, 0],
-    [0, 0],
-    [0, 0],
-    [0, 0],
-  ];
-
-  // Scale variations for entrance
-  const slideScales: [number, number][] = [
-    [0.97, 0.97],
-    [0.97, 0.97],
-    [0.97, 0.97],
-    [0.97, 0.97],
-  ];
+  // Rest positions per slide rule
+  function getSlideRest(idx: number): [number, number] {
+    if (idx === 0) return [0, 200];            // bottom-center
+    if (idx === 1) return [380, -60];           // right, upper area
+    if (idx === 2) return [-380, -60];          // left, upper area
+    // 3+ alternate: even→right, odd→left
+    return idx % 2 === 1 ? [380, -60] : [-380, -60];
+  }
+  // Entrance positions (where the card starts before animating in)
+  function getSlideEnter(idx: number): [number, number] {
+    if (idx === 0) return [0, 540];              // from below screen center
+    if (idx === 1) return [500, 540];            // from bottom-right
+    if (idx === 2) return [-500, 540];           // from bottom-left
+    return idx % 2 === 1 ? [500, 540] : [-500, 540];
+  }
 
   let prevNode: ReturnType<typeof createRef<Node>> | null = null;
 
@@ -331,16 +376,10 @@ export default makeScene2D(function* (view) {
     const progressBar = createRef<Rect>();
     const progressFill = createRef<Rect>();
 
-    // Pick direction for this slide
-    const dirIdx = i % slideDirections.length;
-    const [enterX, enterY, exitX, exitY] = slideDirections[dirIdx];
-    const [enterRot, exitRot] = slideRotations[dirIdx];
-    const [enterScale, exitScale] = slideScales[dirIdx];
+    const [restX, restY] = getSlideRest(i);
+    const [enterX, enterY] = getSlideEnter(i);
 
     // ── Crossfade background image to match this slide's topic ──
-    // Each slide gets its own background from bgImages[]. The image layers
-    // stack in bgContainer — new one fades in on top. This ensures the
-    // background visually changes to match each slide's content.
     const slideBgSrc = bgImages[i] || '';
     if (slideBgSrc !== '') {
       const newBgRef = createRef<Img>();
@@ -353,7 +392,6 @@ export default makeScene2D(function* (view) {
           opacity={0}
         />,
       );
-      // Wait for the image to load with a timeout to prevent render stalls
       yield Promise.race([
         newBgRef().toPromise(),
         new Promise(resolve => setTimeout(resolve, 8000)),
@@ -361,176 +399,171 @@ export default makeScene2D(function* (view) {
       yield* newBgRef().opacity(1, 0.6, easeOutCubic);
     }
 
+    // Compact card — smaller height, 5% wider
     view.add(
-      <Node ref={slideNode} opacity={0} x={enterX} y={enterY} rotation={0} scale={enterScale}>
+      <Node ref={slideNode} opacity={0} x={enterX} y={enterY} scale={0.92}>
         <Rect
           ref={slideCard}
-          width={1000}
-          height={200}
-          radius={14}
-          fill="rgba(12, 12, 20, 0.72)"
-          stroke="rgba(255,255,255,0.08)"
-          lineWidth={1}
-          shadowColor="rgba(0,0,0,0.5)"
-          shadowBlur={30}
-          shadowOffsetY={6}
+          width={CARD_W}
+          height={CARD_H}
+          radius={20}
+          fill="rgba(8, 8, 16, 0.88)"
+          stroke="rgba(255,255,255,0.10)"
+          lineWidth={1.5}
+          shadowColor="rgba(0,0,0,0.6)"
+          shadowBlur={40}
+          shadowOffsetY={8}
           clip
         >
-          {/* Slide number — large watermark */}
+          {/* Slide number — top of card */}
           <Txt
             ref={slideNum}
             text={String(i + 1).padStart(2, '0')}
             fontFamily="Inter, sans-serif"
-            fontWeight={800}
-            fontSize={80}
+            fontWeight={700}
+            fontSize={18}
+            letterSpacing={4}
             fill={() => accent()}
-            opacity={0.04}
-            x={-400}
-            y={0}
+            opacity={0.9}
+            x={0}
+            y={-CARD_H / 2 + 30}
           />
-          {/* Topic header removed — intro already shows topic */}
+          {/* Hidden header ref */}
           <Txt
             ref={slideHeader}
             text={""}
             fontFamily="Inter, sans-serif"
-            fontWeight={500}
-            fontSize={11}
-            letterSpacing={4}
-            fill={() => accent()}
-            y={-72}
+            fontSize={1}
             opacity={0}
-            textWrap
-            textAlign="center"
-            width={800}
           />
-          {/* Accent bar under header */}
+          {/* Accent bar — below slide number */}
           <Rect
             ref={slideBar}
-            y={-58}
-            height={1.5}
+            y={-CARD_H / 2 + 52}
+            height={2}
             width={0}
             fill={() => accent()}
-            opacity={0.6}
+            opacity={0.7}
           />
-          {/* Slide content text — centered */}
+          {/* Slide content text — vertically centered in card */}
           <Txt
             ref={slideText}
             text={textSlides[i]}
             fontFamily="Inter, sans-serif"
             fontWeight={400}
-            fontSize={28}
+            fontSize={26}
             lineHeight={42}
-            fill="#e8e8f0"
+            fill="#f0f0f8"
             textWrap
             textAlign="center"
-            width={900}
+            width={CARD_CONTENT_W}
             y={10}
             opacity={0}
           />
-          {/* Slide counter (e.g., "3 / 10") */}
+          {/* Slide counter (e.g., "1 / 5") */}
           <Txt
             ref={slideCounter}
             text={`${i + 1} / ${textSlides.length}`}
             fontFamily="Inter, sans-serif"
             fontWeight={500}
-            fontSize={11}
-            fill="rgba(255,255,255,0.20)"
-            x={440}
-            y={82}
+            fontSize={12}
+            fill="rgba(255,255,255,0.25)"
+            x={0}
+            y={CARD_H / 2 - 20}
             opacity={0}
           />
           {/* Progress bar at bottom of card */}
           <Rect
             ref={progressBar}
-            y={95}
+            y={CARD_H / 2 - 2}
             x={0}
-            width={1000}
-            height={2}
-            fill="rgba(255,255,255,0.04)"
+            width={CARD_W}
+            height={2.5}
+            fill="rgba(255,255,255,0.06)"
           >
             <Rect
               ref={progressFill}
               width={0}
-              height={2}
+              height={2.5}
               fill={() => accent()}
-              x={-500}
-              opacity={0.4}
+              x={-CARD_W / 2}
+              opacity={0.5}
             />
           </Rect>
         </Rect>
       </Node>,
     );
 
-    // ── Determine exit direction for previous slide ──
-    // Previous slide exits in its own exit direction
+    // ── Transition: previous OUT, current IN ──
     const fadeOutTarget = i === 0 ? s1 : prevNode!;
 
-    // For the intro slide (s1), just fade up. For content slides, use their exit direction.
-    const prevDirIdx = (i - 1) % slideDirections.length;
-    const [, , prevExitX, prevExitY] = i === 0
-      ? [0, 0, 0, -250]  // intro exits upward
-      : slideDirections[prevDirIdx];
-    const prevExitRot = 0;  // NO rotation ever
-    const prevExitScale = i === 0 ? 0.96 : slideScales[prevDirIdx][1];
+    // Fade-up speed: slide 1 is moderate, 2+ are slow & cinematic
+    const enterDuration = i === 0 ? 1.0 : 1.6;
 
-    // ── Transition: previous slides OUT, current slides IN ──
-    // Slides move up/down/left/right across full screen, no rotation
     yield* all(
-      // Previous slide exits in its direction
-      fadeOutTarget().opacity(0, 0.55, easeInOutCubic),
-      fadeOutTarget().x(prevExitX, 0.55, easeInOutCubic),
-      fadeOutTarget().y(prevExitY !== 0 ? prevExitY : -250, 0.55, easeInOutCubic),
-      fadeOutTarget().scale(prevExitScale, 0.55, easeInOutCubic),
-      // Current slide enters from its direction — settles at center
-      delay(0.12, slideNode().opacity(1, 0.55, easeOutCubic)),
-      delay(0.12, slideNode().x(0, 0.6, easeOutCubic)),
-      delay(0.12, slideNode().y(0, 0.6, easeOutCubic)),
-      delay(0.12, slideNode().scale(1, 0.6, easeOutBack)),
+      // Previous exits — fades out upward
+      fadeOutTarget().opacity(0, 1.0, easeInOutCubic),
+      fadeOutTarget().y(fadeOutTarget().y() - 150, 1.0, easeInOutCubic),
+      fadeOutTarget().scale(0.92, 1.0, easeInOutCubic),
+      // Current enters — rises from bottom with slow fade-up
+      delay(0.25, slideNode().opacity(1, enterDuration, easeOutCubic)),
+      delay(0.25, slideNode().x(restX, enterDuration, easeOutCubic)),
+      delay(0.25, slideNode().y(restY, enterDuration, easeOutCubic)),
+      delay(0.25, slideNode().scale(1, enterDuration, easeOutCubic)),
     );
 
     // Reveal card content with staggered animations
     yield* all(
-      slideHeader().opacity(1, 0.4, easeOutCubic),
-      slideBar().width(120, 0.5, easeOutExpo),
-      delay(0.15, slideText().opacity(1, 0.4, easeOutCubic)),
-      delay(0.25, slideCounter().opacity(1, 0.3, easeOutCubic)),
+      slideBar().width(100, 0.5, easeOutExpo),
+      delay(0.1, slideText().opacity(1, 0.5, easeOutCubic)),
+      delay(0.2, slideCounter().opacity(1, 0.3, easeOutCubic)),
     );
 
-    // Hold slide — card travels across the screen (up/down/left/right)
+    // Hold slide with subtle animation
     const holdDuration = slideDurations[i] ?? 10;
-    // Card is 1000x200. Screen is 1920x1080 (±960, ±540).
-    // Safe travel range: X ±460 (960-500), Y ±340 (540-100)
-    // Define waypoints for the card to travel through during hold
-    const positions: [number, number][] = [
-      [  300, -200],  // top-right area
-      [ -300,  200],  // bottom-left area
-      [ -350, -180],  // top-left area
-      [  350,  220],  // bottom-right area
-      [    0, -250],  // top center
-      [    0,  250],  // bottom center
-    ];
-    // Pick 3 waypoints for this slide based on index
-    const wp1 = positions[i % positions.length];
-    const wp2 = positions[(i + 2) % positions.length];
-    const wp3 = positions[(i + 4) % positions.length];
-    const t1 = holdDuration * 0.33;
-    const t2 = holdDuration * 0.34;
-    const t3 = holdDuration * 0.33;
+    yield progressFill().width(CARD_W, holdDuration, linear);
 
-    // Travel through waypoints — always on screen, no rotation
-    yield progressFill().width(1000, holdDuration, linear);
-    yield* all(
-      slideNode().x(wp1[0], t1, easeInOutCubic),
-      slideNode().y(wp1[1], t1, easeInOutCubic),
-    );
-    yield* all(
-      slideNode().x(wp2[0], t2, easeInOutCubic),
-      slideNode().y(wp2[1], t2, easeInOutCubic),
-    );
-    yield* all(
-      slideNode().x(wp3[0], t3, easeInOutCubic),
-      slideNode().y(wp3[1], t3, easeInOutCubic),
-    );
+    const stepTime = holdDuration / 4;
+    const bx = restX;
+    const by = restY;
+
+    if (i === 0) {
+      // Slide 1: gentle left-right sway (bottom-center)
+      yield* all(
+        slideNode().x(bx - 30, stepTime, easeInOutCubic),
+        slideNode().y(by - 5, stepTime, easeInOutCubic),
+      );
+      yield* all(
+        slideNode().x(bx + 30, stepTime, easeInOutCubic),
+        slideNode().y(by + 5, stepTime, easeInOutCubic),
+      );
+      yield* all(
+        slideNode().x(bx - 20, stepTime, easeInOutCubic),
+        slideNode().y(by - 3, stepTime, easeInOutCubic),
+      );
+      yield* all(
+        slideNode().x(bx + 10, stepTime, easeInOutCubic),
+        slideNode().y(by + 2, stepTime, easeInOutCubic),
+      );
+    } else {
+      // Slides 2+: gentle float (minor vertical drift)
+      yield* all(
+        slideNode().x(bx + (restX > 0 ? -12 : 12), stepTime, easeInOutCubic),
+        slideNode().y(by - 10, stepTime, easeInOutCubic),
+      );
+      yield* all(
+        slideNode().x(bx + (restX > 0 ? 8 : -8), stepTime, easeInOutCubic),
+        slideNode().y(by + 8, stepTime, easeInOutCubic),
+      );
+      yield* all(
+        slideNode().x(bx + (restX > 0 ? -6 : 6), stepTime, easeInOutCubic),
+        slideNode().y(by - 6, stepTime, easeInOutCubic),
+      );
+      yield* all(
+        slideNode().x(bx + (restX > 0 ? 4 : -4), stepTime, easeInOutCubic),
+        slideNode().y(by + 3, stepTime, easeInOutCubic),
+      );
+    }
 
     prevNode = slideNode;
   }
@@ -557,6 +590,7 @@ export default makeScene2D(function* (view) {
         y={-30}
       />
       <Txt
+      
         ref={outroTitle}
         text={topic.toUpperCase()}
         fontFamily="Inter, sans-serif"
@@ -592,18 +626,14 @@ export default makeScene2D(function* (view) {
     </Node>,
   );
 
-  // Transition to outro — last slide exits with its direction, outro scales in
+  // Transition to outro — last slide fades out, outro appears centered
   const lastTarget = prevNode || s1;
-  const lastDirIdx = prevNode ? ((textSlides.length - 1) % slideDirections.length) : -1;
-  const lastExitX = lastDirIdx >= 0 ? slideDirections[lastDirIdx][2] : 0;
-  const lastExitY = lastDirIdx >= 0 ? slideDirections[lastDirIdx][3] : -250;
 
   yield* all(
-    lastTarget().scale(0.96, 0.6, easeInOutCubic),
-    lastTarget().opacity(0, 0.6, easeInOutCubic),
-    lastTarget().x(lastExitX, 0.6, easeInOutCubic),
-    lastTarget().y(lastExitY, 0.6, easeInOutCubic),
-    delay(0.2, outroNode().opacity(1, 0.5, easeInOutCubic)),
+    lastTarget().scale(0.94, 1.0, easeInOutCubic),
+    lastTarget().opacity(0, 1.0, easeInOutCubic),
+    lastTarget().y(lastTarget().y() - 120, 1.0, easeInOutCubic),
+    delay(0.3, outroNode().opacity(1, 0.7, easeInOutCubic)),
   );
 
   yield* outroRing().endAngle(360, 0.8, easeOutExpo);

@@ -89,12 +89,12 @@ def _build_workflow(image_prompt: str) -> dict:
             "_meta": {"title": "Load CLIP"},
         },
         "47": {
-            "inputs": {"width": 1920, "height": 1080, "batch_size": 1},
+            "inputs": {"width": 1248, "height": 832, "batch_size": 1},
             "class_type": "EmptyFlux2LatentImage",
             "_meta": {"title": "Empty Flux 2 Latent"},
         },
         "48": {
-            "inputs": {"steps": 30, "width": 1920, "height": 1080},
+            "inputs": {"steps": 30, "width": 1248, "height": 832},
             "class_type": "Flux2Scheduler",
             "_meta": {"title": "Flux2Scheduler"},
         },
@@ -118,20 +118,25 @@ async def generate_image(image_prompt: str, filename: str = "background") -> str
     settings = get_settings()
     comfy_url = settings.comfyui_url
 
-    # Sanitize: remove only the quote characters themselves, NOT the text inside
-    # (stripping quoted strings was removing critical topic keywords like "Python")
+    # Sanitize: strip quoted strings — Flux renders them as visible text
+    image_prompt = re.sub(r'["\u201c\u201d][^"\u201c\u201d]*["\u201c\u201d]', '', image_prompt)
+    image_prompt = re.sub(r"['‘’][^'‘’]*['‘’]", '', image_prompt)
+    # Remove stray quote marks
     image_prompt = image_prompt.replace('"', '').replace("'", '')
-    image_prompt = image_prompt.replace('\u201c', '').replace('\u201d', '')
-    image_prompt = image_prompt.replace('\u2018', '').replace('\u2019', '')
     # Collapse extra whitespace / commas
     image_prompt = re.sub(r'[\s,]+', ' ', image_prompt).strip()
 
-    # Move anti-text/blur instructions to the suffix and emphasize SHARP detail
-    anti_text_suffix = (
-        ", sharp focus, high definition, detailed textures, absolutely no text, "
-        "no words, no letters, no numbers, no writing, no typography, "
-        "no bokeh, no blur, no out of focus areas, pure visual scene only"
+    # Always enforce no-text instruction in the prompt — prepend AND append
+    anti_text_prefix = (
+        "TEXT-FREE IMAGE with absolutely no text, no words, no letters, "
+        "no numbers, no writing, no typography, no signs, no labels anywhere. "
     )
+    anti_text_suffix = (
+        ", absolutely no text, no words, no letters, no numbers, "
+        "no writing, no typography, no signs, no labels, no watermarks, "
+        "no logos, no captions, no titles, pure visual scene only"
+    )
+    image_prompt = anti_text_prefix + image_prompt
     if "pure visual scene" not in image_prompt.lower():
         image_prompt += anti_text_suffix
 

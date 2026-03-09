@@ -33,21 +33,22 @@ RENDER_SERVICE_URL = "http://localhost:4000"
 # Background image fade-in: bgRef.toPromise() + bgRef.opacity(1,1) = 1.0s
 # Only runs when backgroundImage is set (which is always for generated content).
 BGIMAGE_BLOCKING_TIME = 1.0
-# Intro: ring(1.2s) + corners(0.4s) + waitFor(2.0s) = 3.6s
-INTRO_BLOCKING_TIME = 3.6
+# Intro: overlay(0.5) + rings(max(1.0,1.2,delay(0.2)+1.4)=1.6) + title(max(0.5,delay(0.15)+0.6,delay(0.35)+0.5)=0.85) + corners(0.4) + waitFor(2.0) = 5.35s
+INTRO_BLOCKING_TIME = 5.35
 # Per-slide background crossfade: yield* newBgRef.opacity(1, 0.6) = 0.6s
 # This happens BEFORE each slide's transition when bgImages[i] is set.
 SLIDE_BG_CROSSFADE_TIME = 0.6
-# Per-slide transition: yield* all(exit 0.55s, enter delay(0.12)+0.6s) = 0.72s
-SLIDE_TRANSITION_TIME = 0.72
-# Per-slide reveal: yield* all(header 0.4s, bar 0.5s, text delay(0.15)+0.4s,
-#   counter delay(0.25)+0.3s) = max(0.4, 0.5, 0.55, 0.55) = 0.55s
-# This is a SEPARATE yield* block after the transition.
-SLIDE_REVEAL_TIME = 0.55
-# Text fades in at delay(0.15) inside the reveal block
-TEXT_APPEAR_DELAY = 0.15
-# Outro: exit(max(0.6,0.2+0.5)=0.7s) + ring(0.8s) + title(max(0.6,0.7,0.7,0.8)=0.8s) + waitFor(3.0s) = 5.3s
-OUTRO_BLOCKING_TIME = 5.3
+# Per-slide transition (first slide i=0): yield* all(exit 1.0s, delay(0.25)+enter 1.0s) = 1.25s
+SLIDE_TRANSITION_TIME_FIRST = 1.25
+# Per-slide transition (slides i>0): yield* all(exit 1.0s, delay(0.25)+enter 1.6s) = 1.85s
+SLIDE_TRANSITION_TIME_REST = 1.85
+# Per-slide reveal: yield* all(bar 0.5s, delay(0.1)+text 0.5s, delay(0.2)+counter 0.3s)
+#   = max(0.5, 0.6, 0.5) = 0.6s
+SLIDE_REVEAL_TIME = 0.6
+# Text fades in at delay(0.1) inside the reveal block
+TEXT_APPEAR_DELAY = 0.1
+# Outro: exit(max(0.9, 0.3+0.7)=1.0s) + ring(0.8s) + title(max(0.6,0.7,0.7,0.8)=0.8s) + waitFor(3.0s) = 5.6s
+OUTRO_BLOCKING_TIME = 5.6
 
 # Canonical sample rate — 48 kHz gives integer samples-per-frame at 30 fps
 # (48000 / 30 = 1600 samples/frame) which eliminates frame-boundary rounding.
@@ -169,14 +170,19 @@ async def _create_timed_audio(
         return None, slide_durations
 
     # ── 2. Build sync manifest (integer ms — ONE source of truth) ────────
-    BGIMAGE_MS    = round(BGIMAGE_BLOCKING_TIME * 1000)   # 1000
-    INTRO_MS      = round(INTRO_BLOCKING_TIME * 1000)     # 3600
-    BG_CROSS_MS   = round(SLIDE_BG_CROSSFADE_TIME * 1000) # 600
-    TRANSITION_MS = round(SLIDE_TRANSITION_TIME * 1000)   # 720
-    REVEAL_MS     = round(SLIDE_REVEAL_TIME * 1000)       # 550
-    TEXT_DELAY_MS = round(TEXT_APPEAR_DELAY * 1000)        # 150
-    # Total fixed pre-slide time: bgImage(1s) + intro(3.6s) = 4.6s
+    BGIMAGE_MS    = round(BGIMAGE_BLOCKING_TIME * 1000)          # 1000
+    INTRO_MS      = round(INTRO_BLOCKING_TIME * 1000)            # 5350
+    BG_CROSS_MS   = round(SLIDE_BG_CROSSFADE_TIME * 1000)        # 600
+    TRANSITION_FIRST_MS = round(SLIDE_TRANSITION_TIME_FIRST * 1000)  # 1250
+    TRANSITION_REST_MS  = round(SLIDE_TRANSITION_TIME_REST * 1000)   # 1850
+    REVEAL_MS     = round(SLIDE_REVEAL_TIME * 1000)              # 600
+    TEXT_DELAY_MS = round(TEXT_APPEAR_DELAY * 1000)               # 100
+    # Total fixed pre-slide time: bgImage(1s) + intro(5.35s) = 6.35s
     PRE_SLIDE_MS  = BGIMAGE_MS + INTRO_MS
+
+    def _transition_ms(slide_idx: int) -> int:
+        """Return transition duration for a given slide index."""
+        return TRANSITION_FIRST_MS if slide_idx == 0 else TRANSITION_REST_MS
 
     manifest_slides: list[dict] = []
     cumulative_ms = 0
@@ -187,7 +193,7 @@ async def _create_timed_audio(
             audio_start = 200  # 0.2s into the video (tiny delay for smooth start)
         else:
             # Slide audio — starts when text begins appearing (at TEXT_DELAY_MS into reveal)
-            audio_start = PRE_SLIDE_MS + cumulative_ms + BG_CROSS_MS + TRANSITION_MS + TEXT_DELAY_MS
+            audio_start = PRE_SLIDE_MS + cumulative_ms + BG_CROSS_MS + _transition_ms(i - 1) + TEXT_DELAY_MS
         dur = real_dur_ms[i]
         hold_ms = round(slide_durations[i] * 1000) if i < len(slide_durations) else 5000
 
@@ -208,7 +214,7 @@ async def _create_timed_audio(
         # Per-slide total blocking: bgCrossfade + transition + reveal + hold
         # Only accumulate for actual content slides (not the topic at i==0)
         if i > 0:
-            cumulative_ms += BG_CROSS_MS + TRANSITION_MS + REVEAL_MS + effective_hold_ms
+            cumulative_ms += BG_CROSS_MS + _transition_ms(i - 1) + REVEAL_MS + effective_hold_ms
 
     # Calculate total video duration (approximate — render determines exact)
     total_video_ms = PRE_SLIDE_MS + cumulative_ms + round(OUTRO_BLOCKING_TIME * 1000)
@@ -218,7 +224,8 @@ async def _create_timed_audio(
         "sampleRate": AUDIO_SAMPLE_RATE,
         "bgImageMs": BGIMAGE_MS,
         "introMs": INTRO_MS,
-        "transitionMs": TRANSITION_MS,
+        "transitionFirstMs": TRANSITION_FIRST_MS,
+        "transitionRestMs": TRANSITION_REST_MS,
         "revealMs": REVEAL_MS,
         "textDelayMs": TEXT_DELAY_MS,
         "totalVideoMs": total_video_ms,
@@ -379,15 +386,31 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
         slide_backgrounds: list[str] = []
         timing = get_duration_config(request.duration)
 
-        # Clamp user-provided slides to match target duration's slide count.
-        # Too many slides for a short duration makes the video much longer.
-        max_slides = timing["slides"]
-        if slides and len(slides) > max_slides:
-            logger.info(
-                "[render:%s] Trimming %d slides → %d to fit %ds duration",
-                job_id, len(slides), max_slides, request.duration,
-            )
-            slides = slides[:max_slides]
+        # If user provided more slides than the duration preset expects,
+        # auto-adjust to the closest duration that supports that many slides
+        # instead of silently trimming slides.
+        if slides and len(slides) > timing["slides"]:
+            # Find the smallest duration preset that supports the user's slide count
+            best_dur = None
+            for dur_key in sorted(DURATION_CONFIG.keys()):
+                if DURATION_CONFIG[dur_key]["slides"] >= len(slides):
+                    best_dur = dur_key
+                    break
+            if best_dur and best_dur != request.duration:
+                logger.info(
+                    "[render:%s] User provided %d slides (duration %ds supports %d) "
+                    "→ auto-adjusting to %ds duration",
+                    job_id, len(slides), request.duration, timing["slides"], best_dur,
+                )
+                timing = get_duration_config(best_dur)
+            else:
+                # Use the largest preset if no preset fits
+                largest = max(DURATION_CONFIG.keys())
+                logger.info(
+                    "[render:%s] User provided %d slides — using %ds duration config",
+                    job_id, len(slides), largest,
+                )
+                timing = get_duration_config(largest)
 
         # ── Step 1: Gemini content generation ─────────────────────────────
         if not slides:
@@ -469,23 +492,49 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
             """Wrap a scene description with anti-text prefix + suffix."""
             return anti_text_prefix + _clean_prompt(description) + anti_text_suffix
 
+        def _extract_visual_concept(text: str) -> str:
+            """Turn slide text into an abstract visual concept without any words that
+            Flux 2 could render as visible text in the generated image."""
+            import re as _re
+            # Strip everything that isn't a bare noun/adjective concept
+            # Remove articles, pronouns, verbs, connectors, numbers
+            stop = {'the','a','an','is','are','was','were','be','been','being',
+                    'have','has','had','do','does','did','will','shall','would',
+                    'could','should','may','might','can','must','it','its','this',
+                    'that','these','those','of','in','to','for','with','on','at',
+                    'by','from','as','into','through','during','before','after',
+                    'above','below','between','and','but','or','nor','not','no',
+                    'so','yet','both','either','neither','each','every','all',
+                    'any','few','more','most','other','some','such','than','too',
+                    'very','just','also','how','what','when','where','which','who',
+                    'whom','why','if','then','because','since','while','about',
+                    'we','they','them','our','your','his','her','using','used',
+                    'uses','make','makes','made','enable','enables','across',
+                    'over','under','up','down','out','off','only'}
+            words = _re.sub(r'[^a-zA-Z\s]', '', text.lower()).split()
+            concepts = [w for w in words if w not in stop and len(w) > 2]
+            # Take at most 5 concept words to keep it abstract
+            return ' '.join(concepts[:5]) if concepts else 'technology'
+
         slide_prompts: list[str] = []
         for i, slide_text in enumerate(slides):
             if i < len(image_prompts) and image_prompts[i]:
                 slide_prompts.append(_build_image_prompt(image_prompts[i]))
             else:
-                # Describe a visual scene related to the slide content
+                # Extract abstract visual concepts — never pass raw text to Flux 2
+                concept = _extract_visual_concept(slide_text)
                 slide_prompts.append(_build_image_prompt(
-                    f'Cinematic professional background scene visually representing the concept of {slide_text[:80]}. '
-                    f'Sharp focus, clear details, vivid colors, photorealistic, 8k quality, well-lit scene'
+                    f'Cinematic professional photorealistic background scene related to {concept}. '
+                    f'Sharp focus, clear details, vivid colors, 8k quality, well-lit scene'
                 ))
 
         # Build intro prompt — visually related to the topic
+        intro_concept = _extract_visual_concept(request.topic)
         intro_prompt = _build_image_prompt(
             image_prompt or (
-                f'Cinematic professional background scene visually representing the concept of '
-                f'{request.topic}. Modern environment, sharp focus, clear details, '
-                f'vivid colors, photorealistic, 8k quality, well-lit, detailed scene'
+                f'Cinematic professional photorealistic background scene related to {intro_concept}. '
+                f'Modern environment, sharp focus, clear details, '
+                f'vivid colors, 8k quality, well-lit, detailed scene'
             )
         )
 
@@ -545,12 +594,14 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
         # outro = exit(0.7) + ring(0.8) + title(0.8) + waitFor(3.0) = 5.3s
         # per slide = bgCrossfade(0.6) + transition(0.72) + reveal(0.55) + hold
         BGIMAGE_TOTAL = BGIMAGE_BLOCKING_TIME         # 1.0s
-        INTRO_TOTAL = INTRO_BLOCKING_TIME              # 3.6s
-        OUTRO_TOTAL = OUTRO_BLOCKING_TIME              # 5.3s
-        PER_SLIDE_OVERHEAD = SLIDE_BG_CROSSFADE_TIME + SLIDE_TRANSITION_TIME + SLIDE_REVEAL_TIME  # 1.87s
+        INTRO_TOTAL = INTRO_BLOCKING_TIME              # 5.35s
+        OUTRO_TOTAL = OUTRO_BLOCKING_TIME              # 5.6s
+        # First slide overhead differs from rest (transition 1.25s vs 1.85s)
+        FIRST_SLIDE_OVERHEAD = SLIDE_BG_CROSSFADE_TIME + SLIDE_TRANSITION_TIME_FIRST + SLIDE_REVEAL_TIME  # 2.45s
+        OTHER_SLIDE_OVERHEAD = SLIDE_BG_CROSSFADE_TIME + SLIDE_TRANSITION_TIME_REST + SLIDE_REVEAL_TIME   # 3.05s
 
         fixed_time = BGIMAGE_TOTAL + INTRO_TOTAL + OUTRO_TOTAL
-        slide_overheads = actual_slides * PER_SLIDE_OVERHEAD
+        slide_overheads = FIRST_SLIDE_OVERHEAD + max(0, actual_slides - 1) * OTHER_SLIDE_OVERHEAD if actual_slides > 0 else 0
         available_for_holds = request.duration - fixed_time - slide_overheads
         slide_hold = max(3.0, available_for_holds / max(actual_slides, 1))
         # If the requested duration is too short for the number of slides,
@@ -569,7 +620,8 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
             "[render:%s] Duration calc: target=%ds, slides=%d, slideHold=%.1fs, "
             "bgImage=%.1fs, intro=%.1fs, outro=%.1fs, perSlideOverhead=%.2fs, bgAnim=%ds",
             job_id, request.duration, actual_slides, slide_hold,
-            BGIMAGE_TOTAL, INTRO_TOTAL, OUTRO_TOTAL, PER_SLIDE_OVERHEAD, bg_anim,
+            BGIMAGE_TOTAL, INTRO_TOTAL, OUTRO_TOTAL,
+            FIRST_SLIDE_OVERHEAD if actual_slides == 1 else OTHER_SLIDE_OVERHEAD, bg_anim,
         )
 
         # ── Step 2.5: Generate TTS narration ──────────────────────────────
@@ -684,13 +736,13 @@ async def run_render_pipeline(job_id: str, request: TopicRequest) -> None:
                 if health_data.get("rendering"):
                     logger.info("[render:%s] Render service busy, waiting …", job_id)
                     await job_store.update_job(job_id, current_step="Waiting for renderer …")
-                    for _ in range(60):  # max 5 min wait
+                    for _ in range(180):  # max 15 min wait
                         await asyncio.sleep(5)
                         status_resp = await client.get(f"{RENDER_SERVICE_URL}/status", timeout=5.0)
                         if not status_resp.json().get("rendering"):
                             break
                     else:
-                        raise RuntimeError("Render service busy for too long (5 min)")
+                        raise RuntimeError("Render service busy for too long (15 min)")
                     await job_store.update_job(job_id, current_step="Rendering animation frames …")
 
             except httpx.ConnectError:

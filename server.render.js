@@ -250,13 +250,16 @@ async function renderWithPuppeteer() {
       const slideDurations = JSON.parse(vars.slideDurations || '[]');
       const textSlides = JSON.parse(vars.textSlides || '[]');
       const BGIMAGE_TIME = 1.0;
-      const INTRO_TIME = 3.6;
+      const INTRO_TIME = 5.35;
       const SLIDE_BG_CROSSFADE = 0.6;
-      const SLIDE_TRANSITION = 0.72;
-      const SLIDE_REVEAL = 0.55;
-      const OUTRO_TIME = 5.3;
+      const SLIDE_TRANSITION_FIRST = 1.25;
+      const SLIDE_TRANSITION_REST = 1.85;
+      const SLIDE_REVEAL = 0.6;
+      const OUTRO_TIME = 5.6;
       const totalHold = slideDurations.reduce((a, b) => a + b, 0);
-      const slideOverhead = textSlides.length * (SLIDE_BG_CROSSFADE + SLIDE_TRANSITION + SLIDE_REVEAL);
+      const firstSlideOverhead = SLIDE_BG_CROSSFADE + SLIDE_TRANSITION_FIRST + SLIDE_REVEAL;
+      const otherSlideOverhead = SLIDE_BG_CROSSFADE + SLIDE_TRANSITION_REST + SLIDE_REVEAL;
+      const slideOverhead = textSlides.length > 0 ? firstSlideOverhead + Math.max(0, textSlides.length - 1) * otherSlideOverhead : 0;
       const totalDuration = BGIMAGE_TIME + INTRO_TIME + slideOverhead + totalHold + OUTRO_TIME;
       expectedFrames = Math.ceil(totalDuration * 30);
       console.log(`[render] Expected: ${totalDuration.toFixed(2)}s → ${expectedFrames} frames (${textSlides.length} slides, totalHold=${totalHold.toFixed(2)}s)`);
@@ -271,7 +274,9 @@ async function renderWithPuppeteer() {
           const durs = m[1].split(',').map(Number);
           const nSlides = parseInt(sMatch[1], 10);
           const totalHold = durs.reduce((a, b) => a + b, 0);
-          const totalDuration = 1.0 + 3.6 + nSlides * (0.6 + 0.72 + 0.55) + totalHold + 5.3;
+          const firstOH = 0.6 + 1.25 + 0.6;
+          const restOH = 0.6 + 1.85 + 0.6;
+          const totalDuration = 1.0 + 5.35 + (nSlides > 0 ? firstOH + Math.max(0, nSlides - 1) * restOH : 0) + totalHold + 5.6;
           expectedFrames = Math.ceil(totalDuration * 30);
           console.log(`[render] Expected (from console): ${totalDuration.toFixed(2)}s → ${expectedFrames} frames`);
         }
@@ -445,8 +450,10 @@ async function renderWithPuppeteer() {
 
           // Determine the appropriate threshold
           let threshold;
-          if (expectedFrames > 0 && totalRendered >= expectedFrames - 5) {
-            threshold = 10; // 20 seconds
+          if (expectedFrames > 0 && totalRendered >= expectedFrames) {
+            threshold = 3; // 6 seconds — exact match, done quickly
+          } else if (expectedFrames > 0 && totalRendered >= expectedFrames - 5) {
+            threshold = 5; // 10 seconds — very close to expected
           } else if (expectedFrames > 0 && totalRendered >= expectedFrames * 0.9) {
             threshold = 60; // 2 minutes
           } else {
