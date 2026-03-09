@@ -8,7 +8,6 @@ import SlideEditor from "./SlideEditor";
 const DURATION_PRESETS = [
   { label: "3s", value: 3, slides: 1 },
   { label: "10s", value: 10, slides: 3 },
-  { label: "20s", value: 20, slides: 3 },
   { label: "1 min", value: 60, slides: 6 },
   { label: "2 min", value: 120, slides: 10 },
 ];

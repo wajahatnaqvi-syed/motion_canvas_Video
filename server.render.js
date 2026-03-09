@@ -122,7 +122,21 @@ function startVite() {
 async function renderWithPuppeteer() {
   const browser = await puppeteer.launch({
     headless: 'new',
-    args: ['--no-sandbox', '--disable-setuid-sandbox'],
+    args: [
+      '--no-sandbox',
+      '--disable-setuid-sandbox',
+      '--disable-dev-shm-usage',
+      '--disable-gpu-compositing',
+      '--disable-extensions',
+      '--disable-background-networking',
+      '--disable-sync',
+      '--disable-translate',
+      '--no-first-run',
+      '--disable-infobars',
+      '--disable-features=TranslateUI',
+      '--mute-audio',
+      '--single-process',
+    ],
   });
 
   try {
@@ -170,7 +184,7 @@ async function renderWithPuppeteer() {
       console.log('[render] Browser console (pre-render):', browserLogs.substring(0, 1000));
     }
 
-    await new Promise((r) => setTimeout(r, 2000));
+    await new Promise((r) => setTimeout(r, 800));
 
     // Clear old rendered frames (but preserve audio/ directory for timed audio)
     const oldPngDir = path.join(OUTPUT_DIR, 'project');

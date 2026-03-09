@@ -51,20 +51,20 @@ export default makeScene2D(function* (view) {
   // Word count matters more than char count for vertical overflow
   const wordCount = topic.trim().split(/\s+/).length;
   const introFontSize =
-    topic.length > 60 ? 42 :
-    topic.length > 40 || wordCount > 5 ? 52 :
-    topic.length > 25 || wordCount > 3 ? 60 : 76;
+    topic.length > 60 ? 38 :
+    topic.length > 40 || wordCount > 5 ? 44 :
+    topic.length > 25 || wordCount > 3 ? 50 : 68;
   const introLetterSpacing =
-    topic.length > 60 ? 4 :
-    topic.length > 40 ? 6 :
-    topic.length > 25 ? 8 : 12;
+    topic.length > 60 ? 3 :
+    topic.length > 40 ? 4 :
+    topic.length > 25 ? 6 : 10;
   const outroFontSize = topic.length > 60 ? 36 : topic.length > 35 ? 48 : 64;
 
   // Ring sizes scale up for longer titles to keep text contained
   const ringSize = topic.length > 40 || wordCount > 5 ? 620 : 560;
   const outerRingSize = ringSize + 100;
   const glowSize = ringSize - 20;
-  const textWidth = ringSize - 140;
+  const textWidth = ringSize - 100;
 
   // ── Background color (user-chosen) ──────────────────────────────────────
   view.fill(bgColor);
@@ -346,19 +346,17 @@ export default makeScene2D(function* (view) {
   const CARD_CONTENT_W = 610;
 
   // Rest positions per slide rule
+  // Push cards toward screen corners so background stays visible
   function getSlideRest(idx: number): [number, number] {
-    if (idx === 0) return [0, 200];            // bottom-center
-    if (idx === 1) return [380, -60];           // right, upper area
-    if (idx === 2) return [-380, -60];          // left, upper area
-    // 3+ alternate: even→right, odd→left
-    return idx % 2 === 1 ? [380, -60] : [-380, -60];
+    if (idx === 0) return [0, 300];              // bottom of screen
+    // Odd indices → right corner, even indices → left corner
+    return idx % 2 === 1 ? [560, -40] : [-560, -40];
   }
   // Entrance positions (where the card starts before animating in)
   function getSlideEnter(idx: number): [number, number] {
     if (idx === 0) return [0, 540];              // from below screen center
-    if (idx === 1) return [500, 540];            // from bottom-right
-    if (idx === 2) return [-500, 540];           // from bottom-left
-    return idx % 2 === 1 ? [500, 540] : [-500, 540];
+    // Enter from bottom on matching side
+    return idx % 2 === 1 ? [560, 540] : [-560, 540];
   }
 
   let prevNode: ReturnType<typeof createRef<Node>> | null = null;
@@ -519,50 +517,22 @@ export default makeScene2D(function* (view) {
       delay(0.2, slideCounter().opacity(1, 0.3, easeOutCubic)),
     );
 
-    // Hold slide with subtle animation
+    // Hold slide — continuous drift throughout (never stops moving)
     const holdDuration = slideDurations[i] ?? 10;
     yield progressFill().width(CARD_W, holdDuration, linear);
 
-    const stepTime = holdDuration / 4;
     const bx = restX;
     const by = restY;
+    const driftSpeed = 4; // pixels per second — subtle constant motion
+    const driftAmount = driftSpeed * holdDuration;
 
+    // Slide 0 (center): horizontal left-to-right drift
+    // Slides 1+ (sides): vertical upward drift
+    // Uses linear easing so movement never stops or slows down
     if (i === 0) {
-      // Slide 1: gentle left-right sway (bottom-center)
-      yield* all(
-        slideNode().x(bx - 30, stepTime, easeInOutCubic),
-        slideNode().y(by - 5, stepTime, easeInOutCubic),
-      );
-      yield* all(
-        slideNode().x(bx + 30, stepTime, easeInOutCubic),
-        slideNode().y(by + 5, stepTime, easeInOutCubic),
-      );
-      yield* all(
-        slideNode().x(bx - 20, stepTime, easeInOutCubic),
-        slideNode().y(by - 3, stepTime, easeInOutCubic),
-      );
-      yield* all(
-        slideNode().x(bx + 10, stepTime, easeInOutCubic),
-        slideNode().y(by + 2, stepTime, easeInOutCubic),
-      );
+      yield* slideNode().x(bx + driftAmount, holdDuration, linear);
     } else {
-      // Slides 2+: gentle float (minor vertical drift)
-      yield* all(
-        slideNode().x(bx + (restX > 0 ? -12 : 12), stepTime, easeInOutCubic),
-        slideNode().y(by - 10, stepTime, easeInOutCubic),
-      );
-      yield* all(
-        slideNode().x(bx + (restX > 0 ? 8 : -8), stepTime, easeInOutCubic),
-        slideNode().y(by + 8, stepTime, easeInOutCubic),
-      );
-      yield* all(
-        slideNode().x(bx + (restX > 0 ? -6 : 6), stepTime, easeInOutCubic),
-        slideNode().y(by - 6, stepTime, easeInOutCubic),
-      );
-      yield* all(
-        slideNode().x(bx + (restX > 0 ? 4 : -4), stepTime, easeInOutCubic),
-        slideNode().y(by + 3, stepTime, easeInOutCubic),
-      );
+      yield* slideNode().y(by - driftAmount, holdDuration, linear);
     }
 
     prevNode = slideNode;
